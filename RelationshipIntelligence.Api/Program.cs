@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Authorization;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Microsoft.OpenApi.Models;
 using RelationshipIntelligence.AI;
@@ -134,7 +135,12 @@ builder.Services.AddScoped<IRelationshipPreferenceService, RelationshipPreferenc
 builder.Services.AddScoped<IIngestionExtractor, IngestionExtractor>();
 builder.Services.AddScoped<IAiProviderSettingsService, AiProviderSettingsService>();
 builder.Services.AddScoped<AiProviderSettingsRepositoryContract, AiProviderSettingsRepository>();
-builder.Services.AddDataProtection();
+var dataProtectionKeysPath = builder.Configuration["DataProtection:KeysPath"]
+    ?? Path.Combine(builder.Environment.ContentRootPath, "DataProtection-Keys");
+Directory.CreateDirectory(dataProtectionKeysPath);
+builder.Services.AddDataProtection()
+    .PersistKeysToFileSystem(new DirectoryInfo(dataProtectionKeysPath))
+    .SetApplicationName("RelationshipIntelligence");
 builder.Services.AddSingleton<IApiKeyProtector, ApiKeyProtector>();
 builder.Services.AddScoped<KernelFactory>();
 builder.Services.AddScoped<RelationshipPlugin>();
@@ -180,6 +186,7 @@ builder.Services.AddScoped<MeetingOwnershipFilter>();
 builder.Services.AddDbContext<AppDBContext>(options =>
 {
     options.UseSqlServer(contactDbConnection);
+    options.ConfigureWarnings(w => w.Ignore(RelationalEventId.PendingModelChangesWarning));
 });
 
 builder.Services.AddIdentity<ApplicationUser, ApplicationRole>(options =>
@@ -271,10 +278,22 @@ builder.Services.AddCors(options =>
 {
     options.AddPolicy("CorsPolicy", policyBuilder =>
     {
-        var allowedOrigins = builder.Configuration.GetSection("allowOrigins").Get<List<string>>();
-        if (allowedOrigins == null || allowedOrigins.Count == 0)
+        var allowedOrigins = builder.Configuration.GetSection("allowOrigins").Get<List<string>>() ?? new List<string>();
+        var extraOrigins = builder.Configuration["CORS_ALLOWED_ORIGINS"];
+        if (!string.IsNullOrWhiteSpace(extraOrigins))
+        {
+            allowedOrigins.AddRange(extraOrigins
+                .Split(new[] { ';', ',', ' ' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        }
+
+        allowedOrigins = allowedOrigins
+            .Where(o => !string.IsNullOrWhiteSpace(o))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (allowedOrigins.Count == 0)
             throw new InvalidOperationException(
-                "CORS origins are not configured. Set 'allowOrigins'; wildcard origins are not permitted.");
+                "CORS origins are not configured. Set 'allowOrigins' or 'CORS_ALLOWED_ORIGINS'; wildcard origins are not permitted.");
 
         policyBuilder.WithOrigins(allowedOrigins.ToArray())
                      .AllowAnyHeader()
@@ -315,6 +334,7 @@ app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
+app.MapGet("/health", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
 app.MapControllers();
 
 

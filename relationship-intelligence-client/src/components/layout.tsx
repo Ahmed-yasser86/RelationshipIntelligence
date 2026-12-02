@@ -54,7 +54,7 @@ const NAV_GROUPS = [
 export function Layout() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
-  const { openCopilot } = useCopilot();
+  const { openCopilot, open: copilotOpen } = useCopilot();
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -101,12 +101,11 @@ export function Layout() {
           <div className="mt-auto">
             <Separator className="my-4" />
             <Button
-              variant="outline"
               size="sm"
-              className="mb-2 w-full justify-start"
+              className="mb-2 w-full justify-start gap-2 bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-md hover:from-violet-500 hover:to-indigo-500"
               onClick={() => openCopilot()}
             >
-              <Sparkles className="h-4 w-4" /> Ask co-pilot
+              <Sparkles className="h-4 w-4" /> Ask AI Copilot
             </Button>
             <p className="truncate px-2 text-xs text-muted-foreground">
               {user?.name || user?.email}
@@ -150,6 +149,16 @@ export function Layout() {
           <Outlet />
         </main>
         <Onboarding />
+        {!copilotOpen && (
+          <Button
+            onClick={() => openCopilot()}
+            className="fixed bottom-5 right-5 z-40 h-12 gap-2 rounded-full bg-gradient-to-r from-violet-600 to-indigo-600 px-5 text-white shadow-lg hover:from-violet-500 hover:to-indigo-500"
+            aria-label="Open AI Copilot"
+          >
+            <Sparkles className="h-4 w-4" />
+            <span className="font-medium">AI Copilot</span>
+          </Button>
+        )}
         <CopilotDrawer />
       </div>
     </div>

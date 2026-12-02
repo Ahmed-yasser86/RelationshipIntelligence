@@ -298,7 +298,10 @@ export function CopilotDrawer() {
     <div className="fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col border-l bg-background shadow-xl" role="dialog" aria-label="Relationship co-pilot">
       <div className="flex items-center justify-between border-b px-4 py-3">
         <div>
-          <p className="text-sm font-semibold">Co-pilot</p>
+          <p className="flex items-center gap-2 text-sm font-semibold">
+            <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-violet-100 text-violet-700">✦</span>
+            AI Copilot
+          </p>
           <p className="text-xs text-muted-foreground">
             {personName ? `About ${personName}` : "Across your network"} · grounded in your data
           </p>

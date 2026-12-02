@@ -19,10 +19,14 @@ function readableBody(text: string): string {
       const parsed = JSON.parse(trimmed) as {
         message?: unknown;
         title?: unknown;
+        detail?: unknown;
         errors?: unknown;
       };
       if (typeof parsed.message === "string" && parsed.message !== "") {
         return parsed.message;
+      }
+      if (typeof parsed.detail === "string" && parsed.detail !== "") {
+        return parsed.detail;
       }
       if (typeof parsed.title === "string" && parsed.title !== "") {
         const details =

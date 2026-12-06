@@ -53,27 +53,30 @@ namespace CRUDTests
             var copilot = Mock.Of<ICopilotService>();
             var outreach = Mock.Of<IOutreachService>();
             var chatCalls = new ChatCallExecutor(NullLogger<ChatCallExecutor>.Instance);
+            var query = new RelationshipQueryPlugin(
+                _scoring.Object, interactions, memory, events, network, searcher,
+                _persons.Object, meetings, digest, preferences, _organizations.Object, outreach);
+            var people = new CopilotPersonResolver(query);
+            var conversation = new CopilotConversationalFlow(
+                chatCalls, _scoring.Object, _persons.Object, _currentUser.Object,
+                NullLogger<CopilotConversationalFlow>.Instance);
 
             return new CopilotAgent(
                 new ScriptedKernelFactory(_chat),
                 new AgentSessionStore(),
                 _currentUser.Object,
-                new RelationshipQueryPlugin(
-                    _scoring.Object, interactions, memory, events, network, searcher,
-                    _persons.Object, meetings, digest, preferences, _organizations.Object, outreach),
+                query,
                 new PlanningPlugin(meetings, outreach, copilot, memory),
                 new ActionPlugin(
                     events, memory, interactions, meetings, preferences,
                     NullLogger<ActionPlugin>.Instance, searcher),
-                _scoring.Object,
                 _persons.Object,
-                copilot,
                 outreach,
-                meetings,
                 new KeyedAsyncLock(),
-                chatCalls,
                 new CopilotRouter(chatCalls, _currentUser.Object, NullLogger<CopilotRouter>.Instance),
-                NullLogger<CopilotAgent>.Instance);
+                people,
+                conversation,
+                new CopilotOutreachFlow(outreach, copilot, people, conversation));
         }
 
         [Fact]

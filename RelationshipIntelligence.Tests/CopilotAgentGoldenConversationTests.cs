@@ -96,7 +96,8 @@ namespace CRUDTests
                 new CopilotRouter(chatCalls, _currentUser.Object, NullLogger<CopilotRouter>.Instance),
                 people,
                 conversation,
-                new CopilotOutreachFlow(outreach, copilot, people, conversation));
+                new CopilotOutreachFlow(outreach, copilot, people, conversation),
+                new MutatingToolAuditFilter(_currentUser.Object, NullLogger<MutatingToolAuditFilter>.Instance));
         }
 
         [Fact]

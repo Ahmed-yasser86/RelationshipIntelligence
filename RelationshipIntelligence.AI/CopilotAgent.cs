@@ -41,6 +41,7 @@ namespace RelationshipIntelligence.AI
         private readonly CopilotPersonResolver _people;
         private readonly CopilotConversationalFlow _conversation;
         private readonly CopilotOutreachFlow _outreachFlow;
+        private readonly MutatingToolAuditFilter _mutationAudit;
 
         public CopilotAgent(
             IKernelFactory kernels,
@@ -66,7 +67,8 @@ namespace RelationshipIntelligence.AI
             CopilotRouter router,
             CopilotPersonResolver people,
             CopilotConversationalFlow conversation,
-            CopilotOutreachFlow outreachFlow)
+            CopilotOutreachFlow outreachFlow,
+            MutatingToolAuditFilter mutationAudit)
         {
             _kernels = kernels;
             _sessions = sessions;
@@ -92,6 +94,7 @@ namespace RelationshipIntelligence.AI
             _people = people;
             _conversation = conversation;
             _outreachFlow = outreachFlow;
+            _mutationAudit = mutationAudit;
         }
 
         private Guid OwnerId()
@@ -138,6 +141,7 @@ namespace RelationshipIntelligence.AI
             kernel.Plugins.AddFromObject(_reviewTools, "review");
             kernel.Plugins.AddFromObject(_planning, "planning");
             kernel.Plugins.AddFromObject(_actions, "actions");
+            kernel.FunctionInvocationFilters.Add(_mutationAudit);
 
             // One LLM call routes; a second LLM call (with tools) answers.
             // No keyword/regex routing anywhere in the chat path: every

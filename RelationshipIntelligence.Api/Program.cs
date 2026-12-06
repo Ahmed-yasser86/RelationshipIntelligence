@@ -143,6 +143,7 @@ builder.Services.AddScoped<CopilotRouter>();
 builder.Services.AddScoped<CopilotPersonResolver>();
 builder.Services.AddScoped<CopilotConversationalFlow>();
 builder.Services.AddScoped<CopilotOutreachFlow>();
+builder.Services.AddScoped<MutatingToolAuditFilter>();
 builder.Services.AddSingleton<ProviderCircuitBreaker>();
 builder.Services.AddSingleton<AiUsageMeter>();
 builder.Services.AddSingleton<KeyedAsyncLock>();

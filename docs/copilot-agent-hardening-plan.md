@@ -163,14 +163,23 @@ unchanged.
 Tests: a characterization test pins the exact 36-function surface (green
 before and after); the migrated tool tests and both full suites pass.
 
-### D2 · Typed tool envelopes (P2) · TODO
-Change: shared `ToolResult<T>` records instead of anonymous JSON, serialized
-camelCase once.
-Tests: wire-format tests per tool family.
+### D2 · Typed tool envelopes (P2) · DONE
+Change: `ToolResults` holds typed wire payloads for all 12 capability families;
+`ToolJson.Serialize<T>` is the single serialization point. No anonymous tool
+result objects remain in the capability classes.
+Tests: characterization snapshots canonicalize and assert exact JSON per
+family (green before and after), plus typed-envelope wire-name round-trips.
 
-### D3 · Auditing mutating tool calls (P2) · TODO
-Change: record who invoked which confirmed action, when, with what payload.
-Tests: audit row per mutation; no row for reads.
+### D3 · Auditing mutating tool calls (P2) · DONE
+Change: `MutatingToolAuditFilter` logs every invocation of the `actions` plugin
+with the user, tool name, outcome (`ok` / `error` / `confirmation-required` /
+`failed`) and an audit-safe payload: ids, booleans, numbers and short tokens are
+kept, free text is replaced by its length. Read-only plugins are not logged.
+The production Serilog pipeline persists these structured entries, so no
+database migration is required.
+Tests: payload summarization (null, ids, redaction, short tokens) and the filter
+(one entry per mutation, none for a read, failure logged and rethrown,
+confirmation labeled).
 
 ---
 

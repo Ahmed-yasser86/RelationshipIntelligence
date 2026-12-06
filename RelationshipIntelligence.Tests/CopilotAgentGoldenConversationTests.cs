@@ -53,10 +53,19 @@ namespace CRUDTests
             var copilot = Mock.Of<ICopilotService>();
             var outreach = Mock.Of<IOutreachService>();
             var chatCalls = new ChatCallExecutor(NullLogger<ChatCallExecutor>.Instance);
-            var query = new RelationshipQueryPlugin(
-                _scoring.Object, interactions, memory, events, network, searcher,
-                _persons.Object, meetings, digest, preferences, _organizations.Object, outreach);
-            var people = new CopilotPersonResolver(query);
+            var peopleTools = new PeopleTools(_persons.Object, searcher, _scoring.Object);
+            var scoringTools = new ScoringTools(_scoring.Object);
+            var eventTools = new EventTools(events, _scoring.Object);
+            var memoryTools = new MemoryTools(memory, _persons.Object);
+            var meetingTools = new MeetingTools(meetings);
+            var interactionTools = new InteractionTools(interactions);
+            var organizationTools = new OrganizationTools(_organizations.Object);
+            var outreachTools = new OutreachTools(outreach);
+            var preferenceTools = new PreferenceTools(preferences);
+            var digestTools = new DigestTools(digest);
+            var networkTools = new NetworkTools(network);
+            var reviewTools = new ReviewTools(_persons.Object, memory, meetings);
+            var people = new CopilotPersonResolver(peopleTools);
             var conversation = new CopilotConversationalFlow(
                 chatCalls, _scoring.Object, _persons.Object, _currentUser.Object,
                 NullLogger<CopilotConversationalFlow>.Instance);
@@ -65,7 +74,18 @@ namespace CRUDTests
                 new ScriptedKernelFactory(_chat),
                 new AgentSessionStore(),
                 _currentUser.Object,
-                query,
+                peopleTools,
+                scoringTools,
+                eventTools,
+                memoryTools,
+                meetingTools,
+                interactionTools,
+                organizationTools,
+                outreachTools,
+                preferenceTools,
+                digestTools,
+                networkTools,
+                reviewTools,
                 new PlanningPlugin(meetings, outreach, copilot, memory),
                 new ActionPlugin(
                     events, memory, interactions, meetings, preferences,
@@ -100,7 +120,7 @@ namespace CRUDTests
             _chat
                 .Text(AnswerRoute)
                 .ToolThenText(
-                    "relationships",
+                    "scoring",
                     "GetAttentionItemsAsync",
                     new KernelArguments { ["top"] = 10 },
                     "Mohamed Farouk needs attention first.");
@@ -127,7 +147,7 @@ namespace CRUDTests
             _chat
                 .Text(AnswerRoute)
                 .ToolThenText(
-                    "relationships",
+                    "organizations",
                     "ListOrganizationsAsync",
                     new KernelArguments(),
                     "Proceedit has the most people, with 16 contacts.");

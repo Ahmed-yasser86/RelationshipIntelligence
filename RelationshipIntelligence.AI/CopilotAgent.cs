@@ -20,7 +20,18 @@ namespace RelationshipIntelligence.AI
         private readonly IKernelFactory _kernels;
         private readonly IAgentSessionStore _sessions;
         private readonly ICurrentUserService _currentUser;
-        private readonly RelationshipQueryPlugin _query;
+        private readonly PeopleTools _peopleTools;
+        private readonly ScoringTools _scoringTools;
+        private readonly EventTools _eventTools;
+        private readonly MemoryTools _memoryTools;
+        private readonly MeetingTools _meetingTools;
+        private readonly InteractionTools _interactionTools;
+        private readonly OrganizationTools _organizationTools;
+        private readonly OutreachTools _outreachTools;
+        private readonly PreferenceTools _preferenceTools;
+        private readonly DigestTools _digestTools;
+        private readonly NetworkTools _networkTools;
+        private readonly ReviewTools _reviewTools;
         private readonly PlanningPlugin _planning;
         private readonly ActionPlugin _actions;
         private readonly IPersonGetterService _persons;
@@ -35,7 +46,18 @@ namespace RelationshipIntelligence.AI
             IKernelFactory kernels,
             IAgentSessionStore sessions,
             ICurrentUserService currentUser,
-            RelationshipQueryPlugin query,
+            PeopleTools peopleTools,
+            ScoringTools scoringTools,
+            EventTools eventTools,
+            MemoryTools memoryTools,
+            MeetingTools meetingTools,
+            InteractionTools interactionTools,
+            OrganizationTools organizationTools,
+            OutreachTools outreachTools,
+            PreferenceTools preferenceTools,
+            DigestTools digestTools,
+            NetworkTools networkTools,
+            ReviewTools reviewTools,
             PlanningPlugin planning,
             ActionPlugin actions,
             IPersonGetterService persons,
@@ -49,7 +71,18 @@ namespace RelationshipIntelligence.AI
             _kernels = kernels;
             _sessions = sessions;
             _currentUser = currentUser;
-            _query = query;
+            _peopleTools = peopleTools;
+            _scoringTools = scoringTools;
+            _eventTools = eventTools;
+            _memoryTools = memoryTools;
+            _meetingTools = meetingTools;
+            _interactionTools = interactionTools;
+            _organizationTools = organizationTools;
+            _outreachTools = outreachTools;
+            _preferenceTools = preferenceTools;
+            _digestTools = digestTools;
+            _networkTools = networkTools;
+            _reviewTools = reviewTools;
             _planning = planning;
             _actions = actions;
             _persons = persons;
@@ -91,7 +124,18 @@ namespace RelationshipIntelligence.AI
             AdoptPendingChoice(session, request.Message.Trim());
 
             var kernel = await _kernels.CreateAsync();
-            kernel.Plugins.AddFromObject(_query, "relationships");
+            kernel.Plugins.AddFromObject(_peopleTools, "people");
+            kernel.Plugins.AddFromObject(_scoringTools, "scoring");
+            kernel.Plugins.AddFromObject(_eventTools, "events");
+            kernel.Plugins.AddFromObject(_memoryTools, "memory");
+            kernel.Plugins.AddFromObject(_meetingTools, "meetings");
+            kernel.Plugins.AddFromObject(_interactionTools, "interactions");
+            kernel.Plugins.AddFromObject(_organizationTools, "organizations");
+            kernel.Plugins.AddFromObject(_outreachTools, "outreach");
+            kernel.Plugins.AddFromObject(_preferenceTools, "preferences");
+            kernel.Plugins.AddFromObject(_digestTools, "digest");
+            kernel.Plugins.AddFromObject(_networkTools, "network");
+            kernel.Plugins.AddFromObject(_reviewTools, "review");
             kernel.Plugins.AddFromObject(_planning, "planning");
             kernel.Plugins.AddFromObject(_actions, "actions");
 

@@ -35,9 +35,19 @@ namespace CRUDTests
             var currentUser = new Mock<ICurrentUserService>();
             currentUser.SetupGet(u => u.UserId).Returns(Guid.NewGuid());
             var chatCalls = new ChatCallExecutor(NullLogger<ChatCallExecutor>.Instance);
-            var query = new RelationshipQueryPlugin(
-                scoring, interactions, memory, events, network, searcher, persons, meetings, digest, preferences);
-            var people = new CopilotPersonResolver(query);
+            var peopleTools = new PeopleTools(persons, searcher, scoring);
+            var scoringTools = new ScoringTools(scoring);
+            var eventTools = new EventTools(events, scoring);
+            var memoryTools = new MemoryTools(memory, persons);
+            var meetingTools = new MeetingTools(meetings);
+            var interactionTools = new InteractionTools(interactions);
+            var organizationTools = new OrganizationTools();
+            var outreachTools = new OutreachTools(outreach);
+            var preferenceTools = new PreferenceTools(preferences);
+            var digestTools = new DigestTools(digest);
+            var networkTools = new NetworkTools(network);
+            var reviewTools = new ReviewTools(persons, memory, meetings);
+            var people = new CopilotPersonResolver(peopleTools);
             var conversation = new CopilotConversationalFlow(
                 chatCalls, scoring, persons, currentUser.Object,
                 NullLogger<CopilotConversationalFlow>.Instance);
@@ -46,7 +56,18 @@ namespace CRUDTests
                 new KernelFactory(settings.Object),
                 new AgentSessionStore(),
                 currentUser.Object,
-                query,
+                peopleTools,
+                scoringTools,
+                eventTools,
+                memoryTools,
+                meetingTools,
+                interactionTools,
+                organizationTools,
+                outreachTools,
+                preferenceTools,
+                digestTools,
+                networkTools,
+                reviewTools,
                 new PlanningPlugin(meetings, outreach, copilot, memory),
                 new ActionPlugin(
                     events, memory, interactions, meetings, preferences, NullLogger<ActionPlugin>.Instance, searcher),

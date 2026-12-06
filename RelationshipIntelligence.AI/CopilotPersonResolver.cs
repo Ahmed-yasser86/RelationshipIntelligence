@@ -13,16 +13,16 @@ namespace RelationshipIntelligence.AI
     /// </summary>
     public sealed class CopilotPersonResolver
     {
-        private readonly RelationshipQueryPlugin _query;
+        private readonly PeopleTools _people;
 
-        public CopilotPersonResolver(RelationshipQueryPlugin query)
+        public CopilotPersonResolver(PeopleTools people)
         {
-            _query = query;
+            _people = people;
         }
 
         public async Task<List<(Guid Id, string Name, string? Org, string? Role)>> ResolveCandidatesAsync(string name)
         {
-            var raw = await _query.QueryContactsAsync(name: name, top: 5);
+            var raw = await _people.QueryContactsAsync(name: name, top: 5);
             var result = new List<(Guid, string, string?, string?)>();
             try
             {

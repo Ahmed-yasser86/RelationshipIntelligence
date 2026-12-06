@@ -265,6 +265,11 @@ namespace RelationshipIntelligence.AI
                 : $"Person in focus: {session.PersonId}. Prefer tools for this person before answering.";
             history.AddUserMessage(focus + "\nUser: " + request.Message.Trim());
 
+            // Record the tools this turn actually uses so the "Why?" panel can
+            // show this answer's evidence instead of a fixed queue snapshot.
+            var recorder = new CopilotToolCallRecorder();
+            kernel.FunctionInvocationFilters.Add(recorder);
+
             string text;
             try
             {
@@ -287,64 +292,81 @@ namespace RelationshipIntelligence.AI
                 throw new CopilotUnavailableException("The assistant returned an empty answer.");
 
             response.Text += text;
+
+            // Evidence is derived from what the answer actually read, never
+            // from a fixed top-of-queue snapshot: "Why?" must explain THIS
+            // answer. Unknown or unparseable tool output contributes nothing.
+            var evidenceBundle = CopilotEvidenceBuilder.Build(recorder.Calls, text);
+
             if (session.PersonId != null)
             {
                 var person = await _persons.GetPersonByPersonId(session.PersonId);
-                response.Citations.Add(new CopilotCitation { Kind = "person", Id = session.PersonId, Label = person?.Name ?? "contact" });
-                // Deterministic evidence behind the answer: canonical state for
-                // the person in focus, so the drawer always has something to show.
-                try
-                {
-                    var queue = await _scoring.GetQueueAsync(200);
-                    var state = queue.FirstOrDefault(q => q.PersonId == session.PersonId);
-                    response.Evidence.Add(new AgentEvidence
-                    {
-                        Title = person?.Name ?? "contact",
-                        Detail = state == null
-                            ? "No ranked state — too little history to score."
-                            : $"Band {state.Band}, urgency {Math.Round(state.UrgencyScore)}, " +
-                              $"{state.InteractionCount} interactions" +
-                              (state.LastContactAtUtc == null ? ", no contact recorded."
-                              : $", quiet {TieDecayModel.SilenceDays(state.LastContactAtUtc, DateTime.UtcNow)}d."),
-                        Kind = "derived",
-                        RefId = session.PersonId,
-                        RefKind = "person"
-                    });
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogDebug(ex, "Evidence enrichment skipped for person {PersonId}", Servicess.Helpers.LogSanitizer.Sanitize(session.PersonId));
-                }
+                AddCitation(response, "person", session.PersonId, person?.Name ?? "contact");
+                // Canonical state for the person in focus stays first so the
+                // drawer always has something to show for person questions.
+                var focusEvidence = await FocusEvidenceAsync(session.PersonId.Value, person?.Name ?? "contact");
+                if (focusEvidence != null)
+                    AddEvidence(response, focusEvidence);
                 response.Actions.Add(new AgentAction { Kind = "open", Label = "Open relationship", Payload = session.PersonId.ToString() });
                 response.Actions.Add(new AgentAction { Kind = "log", Label = "Log interaction", Payload = session.PersonId.ToString() });
                 response.Actions.Add(new AgentAction { Kind = "explain", Label = "Explain score", Payload = session.PersonId.ToString() });
             }
             else
             {
-                // Queue-level evidence for unfocused answers so "Why?" always
-                // has something truthful to open.
-                try
-                {
-                    var queue = await _scoring.GetQueueAsync(3);
-                    foreach (var q in queue)
-                    {
-                        response.Evidence.Add(new AgentEvidence
-                        {
-                            Title = q.Name,
-                            Detail = $"Band {q.Band}, urgency {Math.Round(q.UrgencyScore)}, {q.InteractionCount} interactions.",
-                            Kind = "derived",
-                            RefId = q.PersonId,
-                            RefKind = "person"
-                        });
-                        response.Citations.Add(new CopilotCitation { Kind = "person", Id = q.PersonId, Label = q.Name });
-                    }
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogDebug(ex, "Queue evidence enrichment skipped.");
-                }
                 response.Actions.Add(new AgentAction { Kind = "open-queue", Label = "Open attention queue" });
             }
+
+            foreach (var evidence in evidenceBundle.Evidence)
+                AddEvidence(response, evidence);
+            foreach (var citation in evidenceBundle.Citations)
+                AddCitation(response, citation.Kind, citation.Id, citation.Label);
+        }
+
+        private async Task<AgentEvidence?> FocusEvidenceAsync(Guid personId, string name)
+        {
+            try
+            {
+                var queue = await _scoring.GetQueueAsync(200);
+                var state = queue.FirstOrDefault(q => q.PersonId == personId);
+                return new AgentEvidence
+                {
+                    Title = name,
+                    Detail = state == null
+                        ? "No ranked state — too little history to score."
+                        : $"Band {state.Band}, urgency {Math.Round(state.UrgencyScore)}, " +
+                          $"{state.InteractionCount} interactions" +
+                          (state.LastContactAtUtc == null ? ", no contact recorded."
+                          : $", quiet {TieDecayModel.SilenceDays(state.LastContactAtUtc, DateTime.UtcNow)}d."),
+                    Kind = "derived",
+                    RefId = personId,
+                    RefKind = "person"
+                };
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Evidence enrichment skipped for person {PersonId}", Servicess.Helpers.LogSanitizer.Sanitize(personId));
+                return null;
+            }
+        }
+
+        private static void AddEvidence(AgentResponse response, AgentEvidence evidence)
+        {
+            var exists = response.Evidence.Any(existing =>
+                (existing.RefId != null && evidence.RefId != null)
+                    ? existing.RefId == evidence.RefId
+                      && string.Equals(existing.RefKind, evidence.RefKind, StringComparison.OrdinalIgnoreCase)
+                    : existing.RefId == null && evidence.RefId == null
+                      && string.Equals(existing.Title, evidence.Title, StringComparison.OrdinalIgnoreCase));
+            if (!exists)
+                response.Evidence.Add(evidence);
+        }
+
+        private static void AddCitation(AgentResponse response, string kind, Guid? id, string label)
+        {
+            var exists = response.Citations.Any(existing =>
+                id != null ? existing.Id == id : string.Equals(existing.Label, label, StringComparison.OrdinalIgnoreCase));
+            if (!exists)
+                response.Citations.Add(new CopilotCitation { Kind = kind, Id = id, Label = label });
         }
 
         private async Task HandleActionAsync(Kernel kernel, AgentSession session, AgentChatRequest request, GoalClassification goal, AgentResponse response)

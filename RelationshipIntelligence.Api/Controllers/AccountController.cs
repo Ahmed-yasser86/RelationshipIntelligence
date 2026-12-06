@@ -30,6 +30,9 @@ namespace ContactsManager.API.Controllers
         private readonly IjwtAuthentication _jwtServices;
         private readonly string _jwtIssuer;
         private readonly string _jwtAudience;
+        private readonly string _demoEmail;
+
+        private const string DefaultDemoEmail = "recruiter.demo@relationshipintel.dev";
 
         public AccountController(
             UserManager<ApplicationUser> userManager,
@@ -44,6 +47,7 @@ namespace ContactsManager.API.Controllers
             _jwtServices = JWTservices;
             _jwtIssuer = configuration["jwt:issuer"] ?? string.Empty;
             _jwtAudience = configuration["jwt:audience"] ?? string.Empty;
+            _demoEmail = configuration["Demo:Email"] ?? DefaultDemoEmail;
         }
 
         [HttpPost]
@@ -79,6 +83,22 @@ namespace ContactsManager.API.Controllers
 
             return Ok(await IssueTokensAsync(user));
         }
+
+        /// <summary>
+        /// Signs a visitor into the shared recruiter demo workspace without
+        /// shipping demo credentials in the client bundle. Rate-limited by the
+        /// controller's Auth policy; only works while the demo account exists.
+        /// </summary>
+        [HttpPost]
+        public async Task<IActionResult> PostDemoLogin()
+        {
+            var user = await _userManager.FindByEmailAsync(_demoEmail);
+            if (user == null)
+                return NotFound(new { message = "The demo workspace is not available." });
+
+            return Ok(await IssueTokensAsync(user));
+        }
+
         /// <summary>
         /// Registers a new user account and returns a JWT token.
         /// </summary>

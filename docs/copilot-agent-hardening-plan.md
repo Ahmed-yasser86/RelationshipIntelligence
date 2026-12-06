@@ -120,11 +120,14 @@ non-positive input; executor records 42 tokens and fails fast when exhausted.
 Note: in-memory like the session store; swap the meter for a persistent store
 when running more than one instance.
 
-### B6 · Demo credentials out of the client bundle (P2) · TODO
-Problem: the recruiter demo e-mail/password ship in the JS bundle.
-Change: a server-side demo sign-in endpoint (rate-limited) and a `/demo`
-route that calls it; no password in client code.
-Tests: endpoint issues a demo session; no credential string in `src/`.
+### B6 · Demo credentials out of the client bundle (P2) · DONE
+Problem: the recruiter demo e-mail/password shipped in the JS bundle.
+Change: `POST /api/Account/PostDemoLogin` issues the demo session server-side
+(rate-limited by the controller's Auth policy, 404 when the demo account is
+missing); the `/demo` route calls it through `useAuth().demoLogin()`. No demo
+password remains in the client.
+Tests: controller returns tokens for the existing demo user and 404 when it is
+missing; the client production build passes.
 
 ---
 

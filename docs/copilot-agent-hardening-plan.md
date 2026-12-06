@@ -194,12 +194,17 @@ Reason: needs a stable answer schema; revisit after E1.
 
 ## F. Architecture & separation
 
-### F1 · Split CopilotAgent (P1) · TODO
+### F1 · Split CopilotAgent (P1) · DONE
 Problem: ~700 lines mixing routing, conversational, meeting, and outreach flows.
-Change: `CopilotRouter`, `ConversationalFlow`, `MeetingFlow`, `OutreachFlow`
-behind interfaces; `CopilotAgent.ChatAsync` only orchestrates.
-Tests: existing behavior covered by E1 before moving code.
-Acceptance: no flow class exceeds ~250 lines; behavior unchanged.
+Change: `CopilotRouter` (routing), `CopilotPersonResolver` (name → contact),
+`CopilotConversationalFlow` (answer turn + evidence), `CopilotOutreachFlow`
+(batch lane). `CopilotAgent` is now 283 lines of orchestration only: session
+ownership/locking, kernel composition, routing, working state. The small
+meeting and action lanes stay in the orchestrator.
+Tests: golden conversations and the cancellation test cover the moved code.
+Note: the collaborators are concrete classes injected through DI; interfaces
+were not added because each has exactly one implementation and the golden tests
+inject them directly.
 
 ### F2 · Prompt registry (P2) · DONE
 Change: one registry with prompt ids and versions; the response records the

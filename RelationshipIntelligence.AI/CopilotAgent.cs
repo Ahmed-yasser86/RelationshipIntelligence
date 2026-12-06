@@ -176,7 +176,23 @@ namespace RelationshipIntelligence.AI
 
             await _sessions.SaveAsync(ownerId, session);
             response.WorkingState = await WorkingStateAsync(session);
+            FinalizeAnswer(response);
             return response;
+        }
+
+        /// <summary>
+        /// Completes the structured-answer contract for every lane: the text
+        /// the user sees is the answer, and the kind reflects what the turn
+        /// produced. Claims, follow-up, and limitations come from the parser.
+        /// </summary>
+        private static void FinalizeAnswer(AgentResponse response)
+        {
+            response.Answer.Text = response.Text;
+            response.Answer.Kind = response.NeedsInput != null
+                ? "clarification"
+                : response.Actions.Any(a => a.Kind is "log" or "prepare-meeting" or "approve-batch")
+                    ? "action"
+                    : "answer";
         }
 
         private static void AdoptAppContext(AgentSession session, AgentAppContext context)

@@ -28,6 +28,9 @@ namespace ServiceContracts.DTOs.AgentDTOs
         /// </summary>
         public List<string> Activity { get; set; } = new();
 
+        /// <summary>Structured view of the answer (claims, follow-up, limits).</summary>
+        public AgentAnswer Answer { get; set; } = new();
+
         /// <summary>Version of the prompt set that produced this answer.</summary>
         public string PromptVersion { get; set; } = string.Empty;
     }

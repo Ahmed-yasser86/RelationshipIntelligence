@@ -99,10 +99,17 @@ namespace RelationshipIntelligence.AI
                 throw CopilotErrors.FromModelFailure(ex);
             }
 
-            if (string.IsNullOrWhiteSpace(text))
+            // Stable answer contract: an optional JSON envelope with claims.
+            // Plain text stays valid; references no tool returned are hidden.
+            var grounded = CopilotEvidenceBuilder.GroundedPersonIds(recorder.Calls);
+            if (session.PersonId != null)
+                grounded.Add(session.PersonId.Value);
+            var answer = AgentAnswerParser.Parse(text, grounded, out _);
+            if (answer.Text.Length == 0)
                 throw new CopilotUnavailableException("The assistant returned an empty answer.");
 
-            response.Text += text;
+            response.Text += answer.Text;
+            response.Answer = answer;
 
             // Evidence is derived from what the answer actually read, never
             // from a fixed top-of-queue snapshot: "Why?" must explain THIS

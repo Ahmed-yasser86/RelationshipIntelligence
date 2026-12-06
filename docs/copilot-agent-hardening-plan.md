@@ -199,8 +199,16 @@ no evidence, and organization evidence can never contain an unrelated queue
 person. The attention conversation asserts evidence and citations come only
 from the queue tool's rows.
 
-### E3 · Answer validation (P2) · DEFERRED
-Reason: needs a stable answer schema; revisit after E1.
+### E3 · Answer validation (P2) · DONE
+Change: `AgentAnswer` is the stable contract (kind, text, claims, followUp,
+limitations) carried on every response. `AgentAnswerParser` accepts plain text
+or an optional JSON envelope, bounds the text/follow-up/claim counts, and drops
+every claim whose person ids no tool returned — disclosed as a limitation
+instead of shown. Grounded ids come from the recorded tool results plus the
+focused person. `FinalizeAnswer` sets the kind (answer/clarification/action)
+for every lane.
+Tests: 10 parser tests plus a golden conversation with one grounded and one
+fabricated claim.
 
 ---
 

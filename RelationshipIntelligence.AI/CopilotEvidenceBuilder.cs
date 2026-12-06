@@ -63,6 +63,17 @@ namespace RelationshipIntelligence.AI
             return new CopilotEvidenceBundle { Evidence = evidence, Citations = citations };
         }
 
+        /// <summary>
+        /// Every person id any tool of this turn returned, before the display
+        /// cap. Used to decide whether a claim is grounded.
+        /// </summary>
+        public static ISet<Guid> GroundedPersonIds(IReadOnlyList<CopilotToolCall> calls) =>
+            (calls ?? Array.Empty<CopilotToolCall>())
+                .SelectMany(Extract)
+                .Where(e => e.RefId != null && string.Equals(e.RefKind, "person", StringComparison.OrdinalIgnoreCase))
+                .Select(e => e.RefId!.Value)
+                .ToHashSet();
+
         private static IEnumerable<AgentEvidence> Extract(CopilotToolCall call)
         {
             if (string.IsNullOrWhiteSpace(call.Result))

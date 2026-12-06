@@ -12,6 +12,7 @@ using ServiceContracts.DTOs.OrganizationDTOs;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
@@ -131,6 +132,48 @@ namespace CRUDTests
             response.Evidence.Select(e => e.Title).Should().Equal("Mohamed Farouk", "Tarek Mansour");
             response.Citations.Select(c => c.Id).Should().BeEquivalentTo(new Guid?[] { mohamed, tarek });
             response.PromptVersion.Should().Be(CopilotPrompts.Version);
+        }
+
+        [Fact]
+        public async Task AttentionQuestion_StructuredAnswer_KeepsOnlyGroundedClaims()
+        {
+            var mohamed = Guid.NewGuid();
+            var fabricated = Guid.NewGuid();
+            _scoring.Setup(s => s.GetQueueAsync(It.IsAny<int>())).ReturnsAsync(new List<RelationshipHealthResponse>
+            {
+                new()
+                {
+                    PersonId = mohamed, Name = "Mohamed Farouk", Band = "Drifting",
+                    UrgencyScore = 90, InteractionCount = 3, SilenceDays = 121, EvidenceStatus = "Established"
+                }
+            });
+            var structured = JsonSerializer.Serialize(new
+            {
+                answer = "Mohamed Farouk needs attention.",
+                claims = new object[]
+                {
+                    new { text = "Quiet for 121 days.", personIds = new[] { mohamed } },
+                    new { text = "Invented claim.", personIds = new[] { fabricated } }
+                },
+                followUp = "Want a check-in draft?"
+            });
+            _chat
+                .Text(AnswerRoute)
+                .ToolThenText(
+                    "scoring",
+                    "GetAttentionItemsAsync",
+                    new KernelArguments { ["top"] = 10 },
+                    structured);
+
+            var response = await CreateAgent().ChatAsync(new AgentChatRequest { Message = "who needs attention?" });
+
+            response.Text.Should().Be("Mohamed Farouk needs attention.");
+            response.Answer.Text.Should().Be(response.Text);
+            response.Answer.Kind.Should().Be("answer");
+            response.Answer.Claims.Should().ContainSingle().Which.Text.Should().Be("Quiet for 121 days.");
+            response.Answer.Claims[0].PersonIds.Should().Equal(mohamed);
+            response.Answer.FollowUp.Should().Be("Want a check-in draft?");
+            response.Answer.Limitations.Should().NotBeEmpty();
         }
 
         [Fact]

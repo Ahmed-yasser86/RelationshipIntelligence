@@ -152,13 +152,16 @@ Reason: needs Redis (or equivalent) in the deployment; the interface is ready.
 
 ## D. Tooling & agent loop
 
-### D1 · Split the query plugin (P1) · TODO
-Problem: `RelationshipQueryPlugin` is ~800 lines with 30+ tools.
-Change: capability classes (`PeopleTools`, `ScoringTools`, `EventsTools`,
-`MemoryTools`, `MeetingTools`, `OutreachTools`, `PreferenceTools`) sharing a
-JSON helper; register them as separate plugins.
-Tests: existing `RelationshipQueryPluginTests` migrated per capability.
-Acceptance: each class has one reason to change; tool names unchanged.
+### D1 · Split the query plugin (P1) · DONE
+Problem: `RelationshipQueryPlugin` was ~800 lines with 30+ tools.
+Change: 12 capability classes (`PeopleTools`, `ScoringTools`, `EventTools`,
+`MemoryTools`, `MeetingTools`, `InteractionTools`, `OrganizationTools`,
+`OutreachTools`, `PreferenceTools`, `DigestTools`, `NetworkTools`,
+`ReviewTools`) share `ToolJson`/`ToolIds`; the agent registers them as separate
+plugins. Every function name, parameter, description, and wire shape is
+unchanged.
+Tests: a characterization test pins the exact 36-function surface (green
+before and after); the migrated tool tests and both full suites pass.
 
 ### D2 · Typed tool envelopes (P2) · TODO
 Change: shared `ToolResult<T>` records instead of anonymous JSON, serialized

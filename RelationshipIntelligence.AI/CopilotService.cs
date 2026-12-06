@@ -25,6 +25,7 @@ namespace RelationshipIntelligence.AI
         private readonly INetworkAnalysisService _network;
         private readonly IPersonSearcherService _searcher;
         private readonly IPersonGetterService _persons;
+        private readonly ChatCallExecutor _chatCalls;
         private readonly ILogger<CopilotService> _logger;
 
         public CopilotService(
@@ -36,6 +37,7 @@ namespace RelationshipIntelligence.AI
             INetworkAnalysisService network,
             IPersonSearcherService searcher,
             IPersonGetterService persons,
+            ChatCallExecutor chatCalls,
             ILogger<CopilotService> logger)
         {
             _kernels = kernels;
@@ -46,6 +48,7 @@ namespace RelationshipIntelligence.AI
             _network = network;
             _searcher = searcher;
             _persons = persons;
+            _chatCalls = chatCalls;
             _logger = logger;
         }
 
@@ -67,22 +70,18 @@ namespace RelationshipIntelligence.AI
         {
             var (kernel, chat) = await KernelWithToolsAsync();
             var chatHistory = new ChatHistory(CopilotPrompts.System);
-            if (history != null)
+            foreach (var turn in AgentHistorySanitizer.Sanitize(history))
             {
-                foreach (var turn in history.TakeLast(8))
-                {
-                    if (string.Equals(turn.Role, "assistant", StringComparison.OrdinalIgnoreCase))
-                        chatHistory.AddAssistantMessage(turn.Text);
-                    else
-                        chatHistory.AddUserMessage(turn.Text);
-                }
+                if (string.Equals(turn.Role, "assistant", StringComparison.OrdinalIgnoreCase))
+                    chatHistory.AddAssistantMessage(turn.Text);
+                else
+                    chatHistory.AddUserMessage(turn.Text);
             }
             chatHistory.AddUserMessage(userContent);
 
             try
             {
-                var result = await chat.GetChatMessageContentAsync(chatHistory, Settings(), kernel);
-                return (result.Content ?? string.Empty).Trim();
+                return await _chatCalls.CompleteAsync(chat, chatHistory, Settings(), kernel);
             }
             catch (CopilotNotConfiguredException)
             {
@@ -418,12 +417,12 @@ namespace RelationshipIntelligence.AI
                     history.AddUserMessage(
                         "Existing outreach batch members: " + string.Join(", ", batchMembers.Take(30)) + ".");
                 history.AddUserMessage(text.Trim());
-                var result = await chat.GetChatMessageContentAsync(history, new OpenAIPromptExecutionSettings
+                var content = await _chatCalls.CompleteAsync(chat, history, new OpenAIPromptExecutionSettings
                 {
                     Temperature = 0,
                     MaxTokens = 400
                 }, kernel);
-                var json = ExtractJson((result.Content ?? string.Empty).Trim());
+                var json = ExtractJson(content.Trim());
                 var parsed = JsonSerializer.Deserialize<BatchIntentDto>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
                 return ValidateIntent(parsed!, text);
             }
@@ -558,12 +557,11 @@ namespace RelationshipIntelligence.AI
                 var (kernel, chat) = await KernelWithToolsAsync();
                 var history = new ChatHistory(CopilotPrompts.System);
                 history.AddUserMessage(context + "\n" + brief);
-                var result = await chat.GetChatMessageContentAsync(history, new OpenAIPromptExecutionSettings
+                content = await _chatCalls.CompleteAsync(chat, history, new OpenAIPromptExecutionSettings
                 {
                     Temperature = 0.4,
                     MaxTokens = 1200
                 }, kernel);
-                content = (result.Content ?? string.Empty).Trim();
             }
             catch (CopilotNotConfiguredException)
             {

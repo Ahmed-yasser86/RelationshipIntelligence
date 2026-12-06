@@ -137,6 +137,7 @@ builder.Services.AddScoped<AiProviderSettingsRepositoryContract, AiProviderSetti
 builder.Services.AddDataProtection();
 builder.Services.AddSingleton<IApiKeyProtector, ApiKeyProtector>();
 builder.Services.AddScoped<KernelFactory>();
+builder.Services.AddScoped<ChatCallExecutor>();
 builder.Services.AddScoped<RelationshipPlugin>();
 // Single production AI path: the LLM agent with tools. There is no
 // legacy/non-LLM agent and no mode switch.

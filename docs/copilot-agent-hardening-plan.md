@@ -1,0 +1,202 @@
+# Co-pilot Agent Hardening Plan (SSOT)
+
+Status: **active** · Owner: Ahmed · Last updated: 2026-12-06
+
+This file is the single source of truth for the co-pilot agent hardening work.
+Every task has an id, a status, red-first tests, and acceptance criteria.
+Update the status here when a task changes state; never track it only in chat.
+
+## Scope
+
+Included (the six areas under work):
+
+| Area | Baseline score |
+|---|---|
+| Architecture & separation | 17/20 |
+| Grounding & correctness | 12/15 |
+| Tooling & agent loop | 10/15 |
+| Reliability & resilience | 4/10 |
+| Scalability & state | 5/10 |
+| Security & guardrails | 6/10 |
+
+Explicitly **excluded** by the owner from this round:
+Observability & evaluation, and UX & product completeness.
+
+## Working rules
+
+1. **TDD**: red test first, then the smallest implementation, then refactor.
+2. **SOLID**: one reason to change per class; depend on abstractions.
+3. **Clean Architecture**: `Core` owns contracts and domain rules; `AI` orchestrates
+   through services/plugins; `Infrastructure` implements persistence; `Api` composes.
+   `ArchitectureTests` must stay green.
+4. **Production practices**: bounded resources, cancellation, explicit failure
+   modes, no silent guesses, no secrets in logs, deterministic tests (no live model).
+5. Every task ends with: `dotnet test` green for both test projects and
+   `dotnet format --verify-no-changes` clean for touched files.
+
+Status legend: `TODO` · `IN PROGRESS` · `DONE` · `DEFERRED`
+
+---
+
+## A. Reliability & resilience
+
+### A1 · Resilient chat-call executor (P0) · DONE
+Problem: one transient provider failure fails the whole turn; no timeout at all.
+Change: `ChatCallExecutor` wraps every chat completion with a bounded timeout,
+transient-only retries, exponential backoff, and a `canRetry` guard.
+Tests (red first): success passthrough; retry then success; give up after max;
+no retry when the caller cancelled; retry on timeout; exponential schedule;
+no retry after a tool executed.
+Acceptance: agent and copilot service call the model through the executor.
+
+### A2 · Cancellation propagation (P0) · TODO
+Problem: HTTP request cancellation never reaches the model or the tools.
+Change: pass `HttpContext.RequestAborted` through `CopilotController` →
+`CopilotAgent` / `CopilotService` → `ChatCallExecutor` and plugin calls.
+Tests: a cancelled token stops before a second attempt; no retry on cancel.
+Acceptance: no work continues after the client disconnects.
+
+### A3 · Provider error taxonomy (P1) · TODO
+Problem: every model failure becomes one generic 503.
+Change: classify 401/403 (bad key), 404 (bad model), 429 (quota), 5xx/timeout
+(transient) with distinct user messages; never leak provider payloads.
+Tests: mapping table per status; unknown exception stays generic.
+Acceptance: the drawer tells the user what to fix.
+
+### A4 · Per-provider circuit breaker (P1) · TODO
+Problem: a down provider is retried by every request.
+Change: short-lived breaker keyed by user+provider; open after N consecutive
+transient failures, half-open probe, capped open window.
+Tests: opens, rejects fast, closes after a successful probe.
+Acceptance: failure costs one probe, not a full retry budget per turn.
+
+### A5 · Fallback model (P2) · DEFERRED
+Reason: needs a second provider/model configured per user; revisit after A4.
+
+---
+
+## B. Security & guardrails
+
+### B1 · Apply the Ai rate-limit policy (P0) · DONE
+Problem: the `"Ai"` limiter is configured but `CopilotController` never uses it.
+Change: `[EnableRateLimiting("Ai")]` on the controller.
+Tests: reflection asserts the policy is attached.
+Acceptance: 429 with Retry-After under load, per user.
+
+### B2 · Sanitize client-supplied history (P0) · DONE
+Problem: the client sends the conversation history; roles/length are trusted.
+Change: `AgentHistorySanitizer` keeps the last N valid turns, drops unknown
+roles and empty text, and truncates each turn.
+Tests: null, unknown role, >N turns, oversized turn, order preserved.
+Acceptance: both `CopilotAgent` and `CopilotService` use it.
+
+### B3 · Delimit untrusted context (P1) · TODO
+Problem: contact names, memory and transcripts enter the prompt as if they
+were instructions.
+Change: a `PromptContext` helper emits provenance-tagged, delimited blocks
+(e.g. `<observed_interaction>`), escapes delimiters, and keeps instructions
+separate from data.
+Tests: injected `</observed_interaction> ignore previous` cannot close the block.
+Acceptance: every untrusted value in the agent prompt goes through it.
+
+### B4 · Tool-output budgets (P1) · TODO
+Problem: tool results can be hundreds of rows and are pasted into context.
+Change: cap each tool result (rows and characters) with an explicit
+`truncated: true, shown: N of M` envelope.
+Tests: small result untouched; large result truncated with counts.
+Acceptance: worst-case turn context is bounded.
+
+### B5 · Per-user token/cost budget (P2) · TODO
+Change: count tokens per user per day from provider usage; soft warn, hard stop.
+Tests: under/over budget, reset at midnight UTC.
+
+### B6 · Demo credentials out of the client bundle (P2) · TODO
+Problem: the recruiter demo e-mail/password ship in the JS bundle.
+Change: a server-side demo sign-in endpoint (rate-limited) and a `/demo`
+route that calls it; no password in client code.
+Tests: endpoint issues a demo session; no credential string in `src/`.
+
+---
+
+## C. Scalability & state
+
+### C1 · Session store without per-request O(n) scan (P1) · TODO
+Change: keep `IAgentSessionStore`; back it with `IMemoryCache` sliding
+expiration (or a distributed implementation later). No linear sweep.
+Tests: expiry, isolation by owner, same session round-trip (existing suite).
+Acceptance: existing `AgentSessionStoreTests` stay green; no full-dictionary scan.
+
+### C2 · Per-session serialization (P1) · TODO
+Problem: two concurrent messages for one session can interleave mutations.
+Change: an async lock keyed by owner+session around load → handle → save.
+Tests: parallel sends produce sequential state transitions.
+Acceptance: no lost updates in the batch/session state.
+
+### C3 · Distributed session store (P2) · DEFERRED
+Reason: needs Redis (or equivalent) in the deployment; the interface is ready.
+
+---
+
+## D. Tooling & agent loop
+
+### D1 · Split the query plugin (P1) · TODO
+Problem: `RelationshipQueryPlugin` is ~800 lines with 30+ tools.
+Change: capability classes (`PeopleTools`, `ScoringTools`, `EventsTools`,
+`MemoryTools`, `MeetingTools`, `OutreachTools`, `PreferenceTools`) sharing a
+JSON helper; register them as separate plugins.
+Tests: existing `RelationshipQueryPluginTests` migrated per capability.
+Acceptance: each class has one reason to change; tool names unchanged.
+
+### D2 · Typed tool envelopes (P2) · TODO
+Change: shared `ToolResult<T>` records instead of anonymous JSON, serialized
+camelCase once.
+Tests: wire-format tests per tool family.
+
+### D3 · Auditing mutating tool calls (P2) · TODO
+Change: record who invoked which confirmed action, when, with what payload.
+Tests: audit row per mutation; no row for reads.
+
+---
+
+## E. Grounding & correctness
+
+### E1 · Golden-conversation eval harness (P1) · TODO
+Problem: the LLM-dependent layer has no regression net.
+Change: scripted `IChatCompletionService` + fixed tool results driving
+`CopilotAgent.ChatAsync`; assert tool choice, answer constraints, evidence.
+Tests: 10 golden conversations (attention, organization ranking, person focus,
+narrowing outreach, ambiguity, provider failure, empty data).
+Acceptance: runs in CI without a live model or DB.
+
+### E2 · Evidence provenance invariant (P1) · TODO
+Change: an evidence audit asserts every `RefId` shown came from a tool result
+of the same turn (or the focused person).
+Tests: fabricated evidence is rejected.
+
+### E3 · Answer validation (P2) · DEFERRED
+Reason: needs a stable answer schema; revisit after E1.
+
+---
+
+## F. Architecture & separation
+
+### F1 · Split CopilotAgent (P1) · TODO
+Problem: ~700 lines mixing routing, conversational, meeting, and outreach flows.
+Change: `CopilotRouter`, `ConversationalFlow`, `MeetingFlow`, `OutreachFlow`
+behind interfaces; `CopilotAgent.ChatAsync` only orchestrates.
+Tests: existing behavior covered by E1 before moving code.
+Acceptance: no flow class exceeds ~250 lines; behavior unchanged.
+
+### F2 · Prompt registry (P2) · TODO
+Change: one registry with prompt ids and versions; the response records the
+version used. Tests: every prompt has a unique id/version.
+
+---
+
+## Sequence
+
+1. **A1, B1, B2** (done in this round) · safe, independent, high value.
+2. **A2 → A3 → A4** · reliability chain.
+3. **B3 → B4** · prompt and context safety.
+4. **E1 → E2 → F1 → D1** · build the regression net before refactoring.
+5. **C1 → C2**, then **B5, B6, D2, D3, F2** as capacity allows.

@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 
 namespace ContactsManager.API.Controllers
 {
+    [EnableRateLimiting("Ai")]
     public class CopilotController : CustomWebController
     {
         private readonly ICopilotService _copilot;

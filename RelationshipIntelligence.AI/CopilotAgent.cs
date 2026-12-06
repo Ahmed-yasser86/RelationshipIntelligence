@@ -45,6 +45,7 @@ namespace RelationshipIntelligence.AI
         private readonly ICopilotService _copilot;
         private readonly IOutreachService _outreach;
         private readonly IMeetingService _meetings;
+        private readonly ChatCallExecutor _chatCalls;
         private readonly ILogger<CopilotAgent> _logger;
 
         public CopilotAgent(
@@ -59,6 +60,7 @@ namespace RelationshipIntelligence.AI
             ICopilotService copilot,
             IOutreachService outreach,
             IMeetingService meetings,
+            ChatCallExecutor chatCalls,
             ILogger<CopilotAgent> logger)
         {
             _kernels = kernels;
@@ -72,6 +74,7 @@ namespace RelationshipIntelligence.AI
             _copilot = copilot;
             _outreach = outreach;
             _meetings = meetings;
+            _chatCalls = chatCalls;
             _logger = logger;
         }
 
@@ -164,16 +167,20 @@ namespace RelationshipIntelligence.AI
             history.AddUserMessage(
                 $"Current task: {session.CurrentTask ?? "none"}. " +
                 $"Known person in focus: {(session.PersonId == null ? "none" : session.PersonId.ToString())}. " +
-                $"Recent turns: {string.Join(" | ", (request.History ?? new List<ChatTurnDto>()).TakeLast(4).Select(t => $"{t.Role}: {t.Text}"))}\n" +
+                $"Recent turns: {string.Join(" | ", AgentHistorySanitizer.Sanitize(request.History).TakeLast(4).Select(t => $"{t.Role}: {t.Text}"))}\n" +
                 $"Message: {request.Message.Trim()}");
             try
             {
-                var result = await chat.GetChatMessageContentAsync(history, new OpenAIPromptExecutionSettings
-                {
-                    Temperature = 0,
-                    MaxTokens = 400
-                }, kernel);
-                var json = ExtractJson((result.Content ?? string.Empty).Trim());
+                var content = await _chatCalls.CompleteAsync(
+                    chat,
+                    history,
+                    new OpenAIPromptExecutionSettings
+                    {
+                        Temperature = 0,
+                        MaxTokens = 400
+                    },
+                    kernel);
+                var json = ExtractJson(content);
                 var parsed = JsonSerializer.Deserialize<GoalClassification>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
                 if (parsed != null && !string.IsNullOrWhiteSpace(parsed.Goal))
                     return parsed;
@@ -253,7 +260,7 @@ namespace RelationshipIntelligence.AI
             // correct on the next turn — never a dead-end string in code.
             var chat = kernel.GetRequiredService<IChatCompletionService>();
             var history = new ChatHistory(CopilotPrompts.System);
-            foreach (var turn in (request.History ?? new List<ChatTurnDto>()).TakeLast(8))
+            foreach (var turn in AgentHistorySanitizer.Sanitize(request.History))
             {
                 if (string.Equals(turn.Role, "assistant", StringComparison.OrdinalIgnoreCase))
                     history.AddAssistantMessage(turn.Text);
@@ -273,13 +280,18 @@ namespace RelationshipIntelligence.AI
             string text;
             try
             {
-                var result = await chat.GetChatMessageContentAsync(history, new OpenAIPromptExecutionSettings
-                {
-                    FunctionChoiceBehavior = FunctionChoiceBehavior.Auto(),
-                    Temperature = 0.3,
-                    MaxTokens = 1200
-                }, kernel);
-                text = (result.Content ?? string.Empty).Trim();
+                text = await _chatCalls.CompleteAsync(
+                    chat,
+                    history,
+                    new OpenAIPromptExecutionSettings
+                    {
+                        FunctionChoiceBehavior = FunctionChoiceBehavior.Auto(),
+                        Temperature = 0.3,
+                        MaxTokens = 1200
+                    },
+                    kernel,
+                    // Once a tool has run, a retry could repeat its side effect.
+                    canRetry: () => recorder.Calls.Count == 0);
             }
             catch (CopilotNotConfiguredException) { throw; }
             catch (Exception ex)

@@ -146,6 +146,14 @@ export function Layout() {
                 {label}
               </NavLink>
             ))}
+            <Button
+              variant="outline"
+              size="sm"
+              className="ml-auto shrink-0"
+              onClick={() => openCopilot()}
+            >
+              <Sparkles className="h-4 w-4" /> Ask co-pilot
+            </Button>
           </div>
           <Outlet />
         </main>

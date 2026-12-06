@@ -27,6 +27,16 @@ namespace ServiceContracts.DTOs.CopilotDTOs
 
         public string? IntentText { get; set; }
 
+        /// <summary>
+        /// People the user wants to keep in an existing batch ("only Mohamed",
+        /// "yes for Mohamed"). Names are matched against batch members
+        /// deterministically; the model never selects people itself.
+        /// </summary>
+        public List<string> KeepPersonNames { get; set; } = new();
+
+        /// <summary>People the user wants dropped from an existing batch.</summary>
+        public List<string> RemovePersonNames { get; set; } = new();
+
         public int TimeWindowDays { get; set; } = 7;
 
         public bool NeedsClarification { get; set; }

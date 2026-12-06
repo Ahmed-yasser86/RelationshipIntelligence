@@ -456,7 +456,7 @@ namespace RelationshipIntelligence.AI
             if (session.BatchId == null)
             {
                 var parsed = await _copilot.ParseOutreachIntentAsync(message);
-                if (parsed.NeedsClarification)
+                if (parsed.NeedsClarification && parsed.KeepPersonNames.Count == 0 && parsed.RemovePersonNames.Count == 0)
                 {
                     response.Text += parsed.ClarificationPrompt ?? "Tell me who you want to reach.";
                     response.NeedsInput = new AgentClarification { Prompt = "Who should be included?", Options = new List<string>() };
@@ -467,20 +467,56 @@ namespace RelationshipIntelligence.AI
                 ServiceContracts.DTOs.OutreachDTOs.OutreachBatchResponse batch;
                 try
                 {
-                    batch = await _outreach.BuildFromSignalsAsync(new ServiceContracts.DTOs.OutreachDTOs.BuildBatchFromSignalsRequest
+                    if (parsed.KeepPersonNames.Count > 0)
                     {
-                        SignalFilters = parsed.SignalFilters,
-                        TimeWindowDays = parsed.TimeWindowDays,
-                        MaxMembers = 12,
-                        Intent = string.IsNullOrWhiteSpace(parsed.IntentText) ? "Reconnect" : parsed.IntentText,
-                        CompanyName = parsed.CompanyName
-                    });
+                        // An explicit "message Mohamed" beats signal guesses:
+                        // resolve each name to exactly one contact first.
+                        var picked = new List<Guid>();
+                        foreach (var name in parsed.KeepPersonNames)
+                        {
+                            var resolution = await ResolveOnePersonAsync(name);
+                            if (resolution.Id == null)
+                            {
+                                response.Text += resolution.Message;
+                                return;
+                            }
+                            picked.Add(resolution.Id.Value);
+                        }
+                        batch = await _outreach.BuildFromPersonsAsync(new ServiceContracts.DTOs.OutreachDTOs.BuildBatchFromPersonsRequest
+                        {
+                            PersonIds = picked.Distinct().ToList(),
+                            Intent = string.IsNullOrWhiteSpace(parsed.IntentText) ? "Reconnect" : parsed.IntentText
+                        });
+                    }
+                    else
+                    {
+                        batch = await _outreach.BuildFromSignalsAsync(new ServiceContracts.DTOs.OutreachDTOs.BuildBatchFromSignalsRequest
+                        {
+                            SignalFilters = parsed.SignalFilters,
+                            TimeWindowDays = parsed.TimeWindowDays,
+                            MaxMembers = 12,
+                            Intent = string.IsNullOrWhiteSpace(parsed.IntentText) ? "Reconnect" : parsed.IntentText,
+                            CompanyName = parsed.CompanyName
+                        });
+                    }
                 }
                 catch (ArgumentException ex)
                 {
                     response.Text += ex.Message;
                     return;
                 }
+
+                if (parsed.RemovePersonNames.Count > 0)
+                {
+                    var removal = await ApplyRefinementAsync(batch, Array.Empty<string>(), parsed.RemovePersonNames);
+                    if (!removal.CanApply)
+                    {
+                        response.Text += removal.Message;
+                        return;
+                    }
+                    batch = await _outreach.GetAsync(batch.OutreachBatchId);
+                }
+
                 session.BatchId = batch.OutreachBatchId;
                 session.CurrentTask = "outreach";
                 session.SelectedPersonIds.Clear();
@@ -492,7 +528,7 @@ namespace RelationshipIntelligence.AI
                     return;
                 }
 
-                response.Text += $"I found {batch.Members.Count} people worth considering: " +
+                response.Text += $"I found {batch.Members.Count} {(batch.Members.Count == 1 ? "person" : "people")} worth considering: " +
                     string.Join("; ", batch.Members.Take(5).Select(m => $"{m.PersonName} — {m.Reason}")) +
                     (batch.Members.Count > 5 ? $", and {batch.Members.Count - 5} more." : ".") +
                     " Tell me who to remove, or say continue to set up the message.";
@@ -532,8 +568,15 @@ namespace RelationshipIntelligence.AI
             if (message.Contains("prepare", StringComparison.OrdinalIgnoreCase) || message.Contains("draft", StringComparison.OrdinalIgnoreCase))
             {
                 var withDrafts = await _outreach.GenerateDraftsAsync(batchState.OutreachBatchId);
-                response.Text += $"Prepared {withDrafts.Drafts.Count} personalized draft(s), each grounded in that person's context. Review them here or open the batch to edit, regenerate, or approve individually.";
-                foreach (var draft in withDrafts.Drafts.Take(5))
+                var activePersonIds = withDrafts.Members
+                    .Where(m => !m.Excluded)
+                    .Select(m => m.PersonId)
+                    .ToHashSet();
+                var activeDrafts = withDrafts.Drafts
+                    .Where(d => activePersonIds.Contains(d.PersonId))
+                    .ToList();
+                response.Text += $"Prepared {activeDrafts.Count} personalized draft(s), each grounded in that person's context. Review them here or open the batch to edit, regenerate, or approve individually.";
+                foreach (var draft in activeDrafts.Take(5))
                     response.Evidence.Add(new AgentEvidence
                     {
                         Title = $"Draft for {draft.PersonName}",
@@ -561,6 +604,29 @@ namespace RelationshipIntelligence.AI
 
             if (message.Length > 3)
             {
+                // Follow-ups can narrow the batch ("only Mohamed", "remove Tarek").
+                // The model extracts names only; the deterministic planner decides
+                // who stays and never guesses on an ambiguous name.
+                var activeNames = batchState.Members
+                    .Where(m => !m.Excluded)
+                    .Select(m => m.PersonName ?? "contact")
+                    .ToList();
+                var refinement = await _copilot.ParseOutreachIntentAsync(message, activeNames);
+                var plan = await ApplyRefinementAsync(batchState, refinement.KeepPersonNames, refinement.RemovePersonNames);
+                if (!string.IsNullOrWhiteSpace(plan.Message))
+                {
+                    if (plan.CanApply)
+                    {
+                        var updated = await _outreach.GetAsync(batchState.OutreachBatchId);
+                        session.SelectedPersonIds.Clear();
+                        session.SelectedPersonIds.AddRange(updated.Members.Where(m => !m.Excluded).Select(m => m.PersonId));
+                        foreach (var member in updated.Members.Where(m => !m.Excluded))
+                            response.Citations.Add(new CopilotCitation { Kind = "person", Id = member.PersonId, Label = member.PersonName ?? "contact" });
+                    }
+                    response.Text += plan.Message;
+                    return;
+                }
+
                 await _outreach.UpdateSettingsAsync(batchState.OutreachBatchId, new ServiceContracts.DTOs.OutreachDTOs.BatchSettingsRequest
                 {
                     Channel = batchState.Channel,
@@ -573,6 +639,62 @@ namespace RelationshipIntelligence.AI
             }
 
             await HandleConversationalAsync(kernel, session, request, goal, response);
+        }
+
+        /// <summary>
+        /// Narrows a batch to the people the user named. Returns the plan so the
+        /// caller can explain unmatched or ambiguous names instead of acting.
+        /// </summary>
+        private async Task<OutreachRefinementPlan> ApplyRefinementAsync(
+            ServiceContracts.DTOs.OutreachDTOs.OutreachBatchResponse batch,
+            IReadOnlyList<string> keepNames,
+            IReadOnlyList<string> removeNames)
+        {
+            var plan = OutreachRefinementPlanner.Plan(
+                batch.Members
+                    .Select(m => new OutreachMemberRef(m.OutreachBatchMemberId, m.PersonId, m.PersonName, m.Excluded))
+                    .ToList(),
+                keepNames,
+                removeNames);
+            if (!plan.CanApply)
+                return plan;
+
+            foreach (var member in batch.Members)
+            {
+                var exclude = plan.ExcludeMemberIds.Contains(member.OutreachBatchMemberId);
+                if (member.Excluded == exclude)
+                    continue;
+                await _outreach.UpdateMemberAsync(
+                    batch.OutreachBatchId,
+                    member.OutreachBatchMemberId,
+                    new ServiceContracts.DTOs.OutreachDTOs.MemberOverrideRequest
+                    {
+                        // UpdateMemberAsync writes every override field, so carry
+                        // the existing ones forward instead of wiping them.
+                        ChannelOverride = member.ChannelOverride,
+                        IntentOverride = member.IntentOverride,
+                        CustomInstruction = member.CustomInstruction,
+                        Excluded = exclude,
+                        SkipFutureSuggestions = member.SkipFutureSuggestions
+                    });
+            }
+            return plan;
+        }
+
+        private async Task<(Guid? Id, string Message)> ResolveOnePersonAsync(string name)
+        {
+            var candidates = await ResolveDetailedCandidatesAsync(name);
+            var exact = candidates
+                .Where(c => string.Equals(c.Name, name.Trim(), StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (exact.Count == 1)
+                return (exact[0].Id, string.Empty);
+            if (candidates.Count == 1)
+                return (candidates[0].Id, string.Empty);
+            if (candidates.Count == 0)
+                return (null, $"I couldn't find anyone called \"{name}\".");
+            var labels = string.Join(", ", candidates.Select(c => c.Org == null ? c.Name : $"{c.Name} ({c.Org})"));
+            return (null, $"\"{name}\" matches more than one person: {labels}. Which one did you mean?");
         }
 
         private static Entities.OutreachChannel? DetectChannel(string message)

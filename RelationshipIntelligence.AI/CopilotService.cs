@@ -401,7 +401,7 @@ namespace RelationshipIntelligence.AI
             };
         }
 
-        public async Task<BatchIntentDto> ParseOutreachIntentAsync(string text)
+        public async Task<BatchIntentDto> ParseOutreachIntentAsync(string text, IReadOnlyList<string>? batchMembers = null)
         {
             if (string.IsNullOrWhiteSpace(text))
                 return new BatchIntentDto
@@ -414,6 +414,9 @@ namespace RelationshipIntelligence.AI
             {
                 var (kernel, chat) = await KernelWithToolsAsync();
                 var history = new ChatHistory(CopilotPrompts.OutreachIntentParser);
+                if (batchMembers is { Count: > 0 })
+                    history.AddUserMessage(
+                        "Existing outreach batch members: " + string.Join(", ", batchMembers.Take(30)) + ".");
                 history.AddUserMessage(text.Trim());
                 var result = await chat.GetChatMessageContentAsync(history, new OpenAIPromptExecutionSettings
                 {
@@ -446,7 +449,9 @@ namespace RelationshipIntelligence.AI
                 .Where(s => BatchIntentDto.KnownSignals.Contains(s))
                 .Distinct()
                 .ToList();
-            if (signals.Count == 0)
+            var keep = SanitizeNames(candidate?.KeepPersonNames);
+            var remove = SanitizeNames(candidate?.RemovePersonNames);
+            if (signals.Count == 0 && keep.Count == 0 && remove.Count == 0)
                 return new BatchIntentDto
                 {
                     NeedsClarification = true,
@@ -464,12 +469,27 @@ namespace RelationshipIntelligence.AI
             return new BatchIntentDto
             {
                 SignalFilters = signals,
+                KeepPersonNames = keep,
+                RemovePersonNames = remove,
                 CompanyName = company,
                 Channel = channel,
                 IntentText = string.IsNullOrWhiteSpace(candidate.IntentText) ? originalText.Trim() : candidate.IntentText.Trim(),
                 TimeWindowDays = Math.Clamp(candidate.TimeWindowDays <= 0 ? 7 : candidate.TimeWindowDays, 1, 60)
             };
         }
+
+        /// <summary>
+        /// Names are hints for the deterministic batch matcher, never ids:
+        /// trimmed, bounded, and de-duplicated so a model cannot bloat a request.
+        /// </summary>
+        private static List<string> SanitizeNames(IEnumerable<string>? names) =>
+            (names ?? Enumerable.Empty<string>())
+                .Where(n => !string.IsNullOrWhiteSpace(n))
+                .Select(n => n.Trim())
+                .Where(n => n.Length <= 100)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(10)
+                .ToList();
 
         public async Task<DraftCommunicationResult> DraftCommunicationAsync(DraftCommunicationRequest request)
         {

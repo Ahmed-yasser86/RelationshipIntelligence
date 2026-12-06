@@ -15,7 +15,7 @@ namespace ServiceContracts
 
         Task<PlanSuggestionDto> SuggestPlanAsync(Guid personId, Guid? intentEntryId);
 
-        Task<BatchIntentDto> ParseOutreachIntentAsync(string text);
+        Task<BatchIntentDto> ParseOutreachIntentAsync(string text, IReadOnlyList<string>? batchMembers = null);
 
         Task<DraftCommunicationResult> DraftCommunicationAsync(DraftCommunicationRequest request);
     }

@@ -3,7 +3,6 @@ using ServiceContracts;
 using System;
 using System.ComponentModel;
 using System.Linq;
-using System.Text.Json;
 using System.Threading.Tasks;
 
 namespace RelationshipIntelligence.AI
@@ -27,9 +26,9 @@ namespace RelationshipIntelligence.AI
         {
             var id = ToolIds.Parse(personId);
             if (id == null)
-                return JsonSerializer.Serialize(new { error = "Invalid person id." }, ToolJson.Options);
+                return ToolJson.Serialize(new ToolResults.Failure("Invalid person id."));
             var rows = await _interactions.ListForPersonAsync(id.Value);
-            return JsonSerializer.Serialize(rows.Take(Math.Clamp(limit, 1, 100)), ToolJson.Options);
+            return ToolJson.Serialize(rows.Take(Math.Clamp(limit, 1, 100)));
         }
 
         [KernelFunction, Description("Show one person's contact history, newest first, optionally filtered by type (Call/Email/Meeting/Message) and since date (yyyy-MM-dd). Use AFTER identifying the person (QueryContacts first for 'who did I call' style questions). Read-only.")]
@@ -41,7 +40,7 @@ namespace RelationshipIntelligence.AI
         {
             var id = ToolIds.Parse(personId);
             if (id == null)
-                return JsonSerializer.Serialize(new { error = "Invalid person id." }, ToolJson.Options);
+                return ToolJson.Serialize(new ToolResults.Failure("Invalid person id."));
             var rows = await _interactions.ListForPersonAsync(id.Value);
             if (!string.IsNullOrWhiteSpace(type)
                 && Enum.TryParse<ContactsManger.Core.Domain.Entities.EEnums.EnInteractionType>(type.Trim(), true, out var parsed))
@@ -52,9 +51,9 @@ namespace RelationshipIntelligence.AI
                 var cutoff = sinceDate.ToUniversalTime();
                 rows = rows.Where(r => r.TimeOfInteraction.ToUniversalTime() >= cutoff).ToList();
             }
-            return JsonSerializer.Serialize(rows
+            return ToolJson.Serialize(rows
                 .OrderByDescending(r => r.TimeOfInteraction)
-                .Take(Math.Clamp(limit, 1, 100)), ToolJson.Options);
+                .Take(Math.Clamp(limit, 1, 100)));
         }
     }
 }

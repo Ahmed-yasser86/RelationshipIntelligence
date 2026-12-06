@@ -1,9 +1,9 @@
 using Microsoft.SemanticKernel;
 using ServiceContracts;
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
-using System.Text.Json;
 using System.Threading.Tasks;
 
 namespace RelationshipIntelligence.AI
@@ -29,9 +29,9 @@ namespace RelationshipIntelligence.AI
         {
             var id = ToolIds.Parse(personId);
             if (id == null)
-                return JsonSerializer.Serialize(new { error = "Invalid person id." }, ToolJson.Options);
+                return ToolJson.Serialize(new ToolResults.Failure("Invalid person id."));
             var entries = await _memory.ListForPersonAsync(id.Value);
-            return JsonSerializer.Serialize(entries.Where(e => e.Status == 0), ToolJson.Options);
+            return ToolJson.Serialize(entries.Where(e => e.Status == 0));
         }
 
         [KernelFunction, Description("Get active goals and intents for one person. Read-only.")]
@@ -40,9 +40,9 @@ namespace RelationshipIntelligence.AI
         {
             var id = ToolIds.Parse(personId);
             if (id == null)
-                return JsonSerializer.Serialize(new { error = "Invalid person id." }, ToolJson.Options);
+                return ToolJson.Serialize(new ToolResults.Failure("Invalid person id."));
             var entries = await _memory.ListForPersonAsync(id.Value);
-            return JsonSerializer.Serialize(entries.Where(e => e.Status == 0 && (e.Kind == Entities.RelationshipMemoryKind.Goal || e.Kind == Entities.RelationshipMemoryKind.Intent)), ToolJson.Options);
+            return ToolJson.Serialize(entries.Where(e => e.Status == 0 && (e.Kind == Entities.RelationshipMemoryKind.Goal || e.Kind == Entities.RelationshipMemoryKind.Intent)));
         }
 
         [KernelFunction, Description("Get active commitments for one person, optionally across the network when no person is given. Read-only.")]
@@ -52,14 +52,14 @@ namespace RelationshipIntelligence.AI
             if (ToolIds.Parse(personId) is Guid id)
             {
                 var entries = await _memory.ListForPersonAsync(id);
-                return JsonSerializer.Serialize(entries.Where(e => e.Status == 0 && e.Kind == Entities.RelationshipMemoryKind.Commitment), ToolJson.Options);
+                return ToolJson.Serialize(entries.Where(e => e.Status == 0 && e.Kind == Entities.RelationshipMemoryKind.Commitment));
             }
 
             var people = await _persons.GetAllPersons();
-            var result = new System.Collections.Generic.List<object>();
+            var result = new List<ToolResults.Memory.Commitment>();
             foreach (var person in people.Where(p => p != null).Take(200))
             {
-                System.Collections.Generic.List<ServiceContracts.DTOs.MemoryDTOs.MemoryEntryResponse> entries;
+                List<ServiceContracts.DTOs.MemoryDTOs.MemoryEntryResponse> entries;
                 try
                 {
                     entries = await _memory.ListForPersonAsync(person!.PersonId);
@@ -69,10 +69,10 @@ namespace RelationshipIntelligence.AI
                     continue;
                 }
                 foreach (var entry in entries.Where(e => e.Status == 0 && e.Kind == Entities.RelationshipMemoryKind.Commitment).Take(5))
-                    result.Add(new { person = person!.Name, entry.Title, entry.Detail });
+                    result.Add(new ToolResults.Memory.Commitment(person!.Name, entry.Title, entry.Detail));
                 if (result.Count >= 30) break;
             }
-            return JsonSerializer.Serialize(result, ToolJson.Options);
+            return ToolJson.Serialize(result);
         }
 
         [KernelFunction, Description("List relationship memory entries (facts, goals, commitments, intent, preferences) for one person, optionally filtered by kind (Fact/Goal/Commitment/Intent/Preference/Topic/Milestone, empty for all). Powers 'what do I know / what did we agree' questions. Read-only.")]
@@ -82,24 +82,24 @@ namespace RelationshipIntelligence.AI
         {
             var id = ToolIds.Parse(personId);
             if (id == null)
-                return JsonSerializer.Serialize(new { error = "Invalid person id." }, ToolJson.Options);
+                return ToolJson.Serialize(new ToolResults.Failure("Invalid person id."));
             var entries = await _memory.ListForPersonAsync(id.Value);
             if (!string.IsNullOrWhiteSpace(kind)
                 && Enum.TryParse<Entities.RelationshipMemoryKind>(kind.Trim(), true, out var parsed))
                 entries = entries.Where(e => e.Kind == parsed).ToList();
-            return JsonSerializer.Serialize(entries
+            return ToolJson.Serialize(entries
                 .Where(e => e.Status == 0)
-                .OrderByDescending(e => e.UpdatedAtUtc), ToolJson.Options);
+                .OrderByDescending(e => e.UpdatedAtUtc));
         }
 
         [KernelFunction, Description("Find unresolved follow-ups: open commitments across the network. Read-only.")]
         public async Task<string> FindPendingFollowUpsAsync()
         {
             var people = await _persons.GetAllPersons();
-            var result = new System.Collections.Generic.List<object>();
+            var result = new List<ToolResults.Memory.FollowUp>();
             foreach (var person in people.Where(p => p != null).Take(200))
             {
-                System.Collections.Generic.List<ServiceContracts.DTOs.MemoryDTOs.MemoryEntryResponse> entries;
+                List<ServiceContracts.DTOs.MemoryDTOs.MemoryEntryResponse> entries;
                 try
                 {
                     entries = await _memory.ListForPersonAsync(person!.PersonId);
@@ -109,10 +109,10 @@ namespace RelationshipIntelligence.AI
                     continue;
                 }
                 foreach (var entry in entries.Where(e => e.Status == 0 && e.Kind == Entities.RelationshipMemoryKind.Commitment).Take(5))
-                    result.Add(new { person = person!.Name, personId = person.PersonId, entry.Title, entry.Detail });
+                    result.Add(new ToolResults.Memory.FollowUp(person!.Name, person.PersonId, entry.Title, entry.Detail));
                 if (result.Count >= 30) break;
             }
-            return JsonSerializer.Serialize(result, ToolJson.Options);
+            return ToolJson.Serialize(result);
         }
     }
 }

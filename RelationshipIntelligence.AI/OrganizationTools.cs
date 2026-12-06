@@ -2,7 +2,6 @@ using Microsoft.SemanticKernel;
 using ServiceContracts;
 using System.ComponentModel;
 using System.Linq;
-using System.Text.Json;
 using System.Threading.Tasks;
 
 namespace RelationshipIntelligence.AI
@@ -23,14 +22,12 @@ namespace RelationshipIntelligence.AI
         public async Task<string> ListOrganizationsAsync()
         {
             if (_organizations == null)
-                return JsonSerializer.Serialize(new { error = "Organization lookup is unavailable." }, ToolJson.Options);
+                return ToolJson.Serialize(new ToolResults.Failure("Organization lookup is unavailable."));
             var orgs = await _organizations.GetAllAsync();
-            return JsonSerializer.Serialize(new
-            {
-                observed = true,
-                count = orgs.Count,
-                organizations = orgs.Select(o => new { o.CircleId, o.Name, o.MemberCount })
-            }, ToolJson.Options);
+            return ToolJson.Serialize(new ToolResults.Organizations.Listing(
+                true,
+                orgs.Count,
+                orgs.Select(o => new ToolResults.Organizations.Summary(o.CircleId, o.Name, o.MemberCount))));
         }
     }
 }

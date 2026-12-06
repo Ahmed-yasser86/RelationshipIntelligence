@@ -4,7 +4,6 @@ using ServiceContracts;
 using System;
 using System.ComponentModel;
 using System.Linq;
-using System.Text.Json;
 using System.Threading.Tasks;
 
 namespace RelationshipIntelligence.AI
@@ -28,7 +27,7 @@ namespace RelationshipIntelligence.AI
             [Description("Window in days (1-60).")] int days = 21)
         {
             var occurrences = await _events.GetUpcomingAsync(Math.Clamp(days, 1, 60));
-            return JsonSerializer.Serialize(occurrences, ToolJson.Options);
+            return ToolJson.Serialize(occurrences);
         }
 
         [KernelFunction, Description("List relationship events (birthdays, milestones, occasions), optionally for one person only. Filter by upcoming window in days and minimum importance 1-3. Powers 'what birthdays / events are coming' questions. Read-only.")]
@@ -40,14 +39,14 @@ namespace RelationshipIntelligence.AI
             if (ToolIds.Parse(personId) is Guid id)
             {
                 var entries = await _events.ListForPersonAsync(id);
-                return JsonSerializer.Serialize(entries
+                return ToolJson.Serialize(entries
                     .Where(e => minImportance <= 0 || e.Importance >= Math.Clamp(minImportance, 1, 3))
-                    .OrderBy(e => e.OccursOn), ToolJson.Options);
+                    .OrderBy(e => e.OccursOn));
             }
             var occurrences = await _events.GetUpcomingAsync(Math.Clamp(days, 1, 60));
-            return JsonSerializer.Serialize(occurrences
+            return ToolJson.Serialize(occurrences
                 .Where(o => minImportance <= 0 || o.Importance >= Math.Clamp(minImportance, 1, 3))
-                .OrderBy(o => o.InDays), ToolJson.Options);
+                .OrderBy(o => o.InDays));
         }
 
         [KernelFunction, Description("Find important upcoming events combined with relationship silence. Read-only.")]
@@ -57,19 +56,17 @@ namespace RelationshipIntelligence.AI
             var occurrences = await _events.GetUpcomingAsync(Math.Clamp(days, 1, 60));
             var queue = await _scoring.GetQueueAsync(200);
             var states = queue.ToDictionary(q => q.PersonId);
-            return JsonSerializer.Serialize(occurrences
+            return ToolJson.Serialize(occurrences
                 .OrderByDescending(o => o.Importance)
                 .ThenBy(o => o.InDays)
                 .Take(20)
-                .Select(o => new
-                {
+                .Select(o => new ToolResults.Events.UpcomingImportant(
                     o.PersonName,
                     o.Title,
                     o.InDays,
                     o.Importance,
-                    silence = states.TryGetValue(o.PersonId, out var s) && s.LastContactAtUtc != null
-                        ? $"quiet for {(s.SilenceDays ?? TieDecayModel.SilenceDays(s.LastContactAtUtc, DateTime.UtcNow))}d" : "no contact recorded"
-                }), ToolJson.Options);
+                    states.TryGetValue(o.PersonId, out var s) && s.LastContactAtUtc != null
+                        ? $"quiet for {(s.SilenceDays ?? TieDecayModel.SilenceDays(s.LastContactAtUtc, DateTime.UtcNow))}d" : "no contact recorded")));
         }
     }
 }

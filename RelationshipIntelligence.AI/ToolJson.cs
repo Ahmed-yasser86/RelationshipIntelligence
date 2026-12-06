@@ -14,5 +14,12 @@ namespace RelationshipIntelligence.AI
             WriteIndented = false,
             PropertyNamingPolicy = JsonNamingPolicy.CamelCase
         };
+
+        /// <summary>
+        /// The single serialization point for tool results. Capabilities never
+        /// call <see cref="JsonSerializer"/> directly, so every family shares
+        /// one wire format.
+        /// </summary>
+        public static string Serialize<T>(T value) => JsonSerializer.Serialize(value, Options);
     }
 }

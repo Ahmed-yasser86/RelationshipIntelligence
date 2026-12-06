@@ -4,7 +4,6 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
-using System.Text.Json;
 using System.Threading.Tasks;
 
 namespace RelationshipIntelligence.AI
@@ -27,15 +26,15 @@ namespace RelationshipIntelligence.AI
         {
             var id = ToolIds.Parse(meetingId);
             if (id == null)
-                return JsonSerializer.Serialize(new { error = "Invalid meeting id." }, ToolJson.Options);
+                return ToolJson.Serialize(new ToolResults.Failure("Invalid meeting id."));
             try
             {
                 var meeting = await _meetings.GetAsync(id.Value);
-                return JsonSerializer.Serialize(meeting, ToolJson.Options);
+                return ToolJson.Serialize(meeting);
             }
             catch (KeyNotFoundException)
             {
-                return JsonSerializer.Serialize(new { observed = false, note = "No such meeting." }, ToolJson.Options);
+                return ToolJson.Serialize(new ToolResults.Observation(false, "No such meeting."));
             }
         }
 
@@ -45,24 +44,22 @@ namespace RelationshipIntelligence.AI
         {
             var id = ToolIds.Parse(personId);
             if (id == null)
-                return JsonSerializer.Serialize(new { error = "Invalid person id." }, ToolJson.Options);
+                return ToolJson.Serialize(new ToolResults.Failure("Invalid person id."));
             try
             {
                 var meetings = await _meetings.ListMeetingsForPersonAsync(id.Value);
-                return JsonSerializer.Serialize(meetings.Select(m => new
-                {
+                return ToolJson.Serialize(meetings.Select(m => new ToolResults.Meetings.Summary(
                     m.MeetingId,
                     m.Title,
                     m.OccurredAtUtc,
                     m.ActualOccurredAtUtc,
                     m.Status,
-                    people = m.People.Count,
-                    findings = m.Findings.Count
-                }), ToolJson.Options);
+                    m.People.Count,
+                    m.Findings.Count)));
             }
             catch (KeyNotFoundException)
             {
-                return JsonSerializer.Serialize(new { observed = false, note = "No such contact." }, ToolJson.Options);
+                return ToolJson.Serialize(new ToolResults.Observation(false, "No such contact."));
             }
         }
 
@@ -87,19 +84,17 @@ namespace RelationshipIntelligence.AI
                 meetings = meetings.Where(m =>
                     (m.ActualOccurredAtUtc ?? m.OccurredAtUtc).ToUniversalTime() >= cutoff).ToList();
             }
-            return JsonSerializer.Serialize(meetings
+            return ToolJson.Serialize(meetings
                 .OrderByDescending(m => m.ActualOccurredAtUtc ?? m.OccurredAtUtc)
                 .Take(50)
-                .Select(m => new
-                {
+                .Select(m => new ToolResults.Meetings.Summary(
                     m.MeetingId,
                     m.Title,
                     m.OccurredAtUtc,
                     m.ActualOccurredAtUtc,
                     m.Status,
-                    people = m.People.Count,
-                    findings = m.Findings.Count
-                }), ToolJson.Options);
+                    m.People.Count,
+                    m.Findings.Count)));
         }
     }
 }

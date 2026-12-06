@@ -3,7 +3,6 @@ using ServiceContracts;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
-using System.Text.Json;
 using System.Threading.Tasks;
 
 namespace RelationshipIntelligence.AI
@@ -31,7 +30,7 @@ namespace RelationshipIntelligence.AI
         [KernelFunction, Description("Get unapproved AI proposals awaiting review: suggested memory entries and suggested meeting findings. Nothing here is durable truth. Read-only.")]
         public async Task<string> GetPendingReviewAsync()
         {
-            var suggestions = new List<object>();
+            var suggestions = new List<ToolResults.Review.Suggestion>();
             var people = await _persons.GetAllPersons();
             foreach (var person in people.Where(p => p != null).Take(200))
             {
@@ -47,14 +46,12 @@ namespace RelationshipIntelligence.AI
                 foreach (var entry in entries
                     .Where(e => e.Status == 0 && e.Provenance == Entities.MemoryProvenance.AiSuggested)
                     .Take(5))
-                    suggestions.Add(new
-                    {
-                        type = "memory",
-                        person = person!.Name,
-                        personId = person.PersonId,
-                        kind = entry.Kind.ToString(),
-                        entry.Title
-                    });
+                    suggestions.Add(new ToolResults.Review.Suggestion(
+                        "memory",
+                        person!.Name,
+                        person.PersonId,
+                        entry.Kind.ToString(),
+                        entry.Title));
                 if (suggestions.Count >= 30) break;
             }
             var meetings = await _meetings.ListAsync();
@@ -63,17 +60,15 @@ namespace RelationshipIntelligence.AI
                 foreach (var finding in meeting.Findings
                     .Where(f => f.Status == Entities.FindingStatus.Suggested)
                     .Take(5))
-                    suggestions.Add(new
-                    {
-                        type = "meeting",
-                        person = finding.MappedPersonName,
-                        personId = finding.MappedPersonId,
-                        kind = finding.Kind.ToString(),
-                        title = finding.Title
-                    });
+                    suggestions.Add(new ToolResults.Review.Suggestion(
+                        "meeting",
+                        finding.MappedPersonName,
+                        finding.MappedPersonId,
+                        finding.Kind.ToString(),
+                        finding.Title));
                 if (suggestions.Count >= 50) break;
             }
-            return JsonSerializer.Serialize(suggestions, ToolJson.Options);
+            return ToolJson.Serialize(suggestions);
         }
     }
 }

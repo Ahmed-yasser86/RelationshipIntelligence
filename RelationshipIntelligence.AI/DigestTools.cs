@@ -3,7 +3,6 @@ using ServiceContracts;
 using System;
 using System.ComponentModel;
 using System.Linq;
-using System.Text.Json;
 using System.Threading.Tasks;
 
 namespace RelationshipIntelligence.AI
@@ -24,19 +23,15 @@ namespace RelationshipIntelligence.AI
         public async Task<string> GetDigestAsync()
         {
             var payload = await _digest.BuildAsync(string.Empty);
-            return JsonSerializer.Serialize(new
-            {
-                weekStartUtc = payload.WeekStartUtc,
-                networkHealth = payload.NetworkHealth,
-                entries = payload.Entries.Select(e => new
-                {
-                    personId = e.Health.PersonId,
-                    personName = e.Health.Name,
-                    band = e.Health.Band,
-                    urgency = Math.Round(e.Health.UrgencyScore),
-                    e.Suggestion
-                })
-            }, ToolJson.Options);
+            return ToolJson.Serialize(new ToolResults.Digest.Payload(
+                payload.WeekStartUtc,
+                payload.NetworkHealth,
+                payload.Entries.Select(e => new ToolResults.Digest.Entry(
+                    e.Health.PersonId,
+                    e.Health.Name,
+                    e.Health.Band,
+                    Math.Round(e.Health.UrgencyScore),
+                    e.Suggestion))));
         }
     }
 }

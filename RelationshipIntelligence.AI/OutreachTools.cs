@@ -2,7 +2,6 @@ using Microsoft.SemanticKernel;
 using ServiceContracts;
 using System.ComponentModel;
 using System.Linq;
-using System.Text.Json;
 using System.Threading.Tasks;
 
 namespace RelationshipIntelligence.AI
@@ -23,21 +22,19 @@ namespace RelationshipIntelligence.AI
         public async Task<string> ListOutreachBatchesAsync()
         {
             if (_outreach == null)
-                return JsonSerializer.Serialize(new { error = "Outreach lookup is unavailable." }, ToolJson.Options);
+                return ToolJson.Serialize(new ToolResults.Failure("Outreach lookup is unavailable."));
             var batches = await _outreach.ListAsync();
-            return JsonSerializer.Serialize(batches
+            return ToolJson.Serialize(batches
                 .OrderByDescending(b => b.CreatedAtUtc)
                 .Take(20)
-                .Select(b => new
-                {
+                .Select(b => new ToolResults.Outreach.Batch(
                     b.OutreachBatchId,
                     b.Intent,
                     b.Channel,
                     b.Status,
                     b.CreatedAtUtc,
-                    members = b.Members.Select(m => new { m.PersonId, m.PersonName, m.Reason, m.Excluded }),
-                    drafts = b.Drafts.Select(d => new { d.CommunicationDraftId, d.PersonId, d.PersonName, d.Channel, d.Status })
-                }), ToolJson.Options);
+                    b.Members.Select(m => new ToolResults.Outreach.Member(m.PersonId, m.PersonName, m.Reason, m.Excluded)),
+                    b.Drafts.Select(d => new ToolResults.Outreach.Draft(d.CommunicationDraftId, d.PersonId, d.PersonName, d.Channel, d.Status)))));
         }
     }
 }

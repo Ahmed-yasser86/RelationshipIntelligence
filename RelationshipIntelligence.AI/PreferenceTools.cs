@@ -2,7 +2,6 @@ using Microsoft.SemanticKernel;
 using ServiceContracts;
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.Text.Json;
 using System.Threading.Tasks;
 
 namespace RelationshipIntelligence.AI
@@ -25,17 +24,17 @@ namespace RelationshipIntelligence.AI
         {
             var id = ToolIds.Parse(personId);
             if (id == null)
-                return JsonSerializer.Serialize(new { error = "Invalid person id." }, ToolJson.Options);
+                return ToolJson.Serialize(new ToolResults.Failure("Invalid person id."));
             try
             {
                 var preference = await _preferences.GetAsync(id.Value);
                 if (preference == null)
-                    return JsonSerializer.Serialize(new { observed = false, note = "No preferences set. Defaults apply." }, ToolJson.Options);
-                return JsonSerializer.Serialize(preference, ToolJson.Options);
+                    return ToolJson.Serialize(new ToolResults.Observation(false, "No preferences set. Defaults apply."));
+                return ToolJson.Serialize(preference);
             }
             catch (KeyNotFoundException)
             {
-                return JsonSerializer.Serialize(new { observed = false, note = "No such contact." }, ToolJson.Options);
+                return ToolJson.Serialize(new ToolResults.Observation(false, "No such contact."));
             }
         }
 
@@ -43,7 +42,7 @@ namespace RelationshipIntelligence.AI
         public async Task<string> ListDueRemindersAsync()
         {
             var due = await _preferences.ListDueAsync();
-            return JsonSerializer.Serialize(due, ToolJson.Options);
+            return ToolJson.Serialize(due);
         }
 
         [KernelFunction, Description("Get one person's reminder state machine state: Disabled, Idle, Due, Snoozed, Skipped, or Completed. Derived from stored fields, never a separate copy. Viewing this never records an interaction. Read-only.")]
@@ -52,15 +51,15 @@ namespace RelationshipIntelligence.AI
         {
             var id = ToolIds.Parse(personId);
             if (id == null)
-                return JsonSerializer.Serialize(new { error = "Invalid person id." }, ToolJson.Options);
+                return ToolJson.Serialize(new ToolResults.Failure("Invalid person id."));
             try
             {
                 var state = await _preferences.GetReminderStateAsync(id.Value);
-                return JsonSerializer.Serialize(new { personId = id.Value, state }, ToolJson.Options);
+                return ToolJson.Serialize(new ToolResults.Preferences.Reminder(id.Value, state));
             }
             catch (KeyNotFoundException)
             {
-                return JsonSerializer.Serialize(new { observed = false, note = "No such contact." }, ToolJson.Options);
+                return ToolJson.Serialize(new ToolResults.Observation(false, "No such contact."));
             }
         }
 
@@ -70,15 +69,15 @@ namespace RelationshipIntelligence.AI
         {
             var id = ToolIds.Parse(personId);
             if (id == null)
-                return JsonSerializer.Serialize(new { error = "Invalid person id." }, ToolJson.Options);
+                return ToolJson.Serialize(new ToolResults.Failure("Invalid person id."));
             try
             {
                 var history = await _preferences.GetHistoryAsync(id.Value);
-                return JsonSerializer.Serialize(history, ToolJson.Options);
+                return ToolJson.Serialize(history);
             }
             catch (KeyNotFoundException)
             {
-                return JsonSerializer.Serialize(new { observed = false, note = "No such contact." }, ToolJson.Options);
+                return ToolJson.Serialize(new ToolResults.Observation(false, "No such contact."));
             }
         }
 
@@ -86,7 +85,7 @@ namespace RelationshipIntelligence.AI
         public async Task<string> GetGlobalDefaultsAsync()
         {
             var defaults = await _preferences.GetGlobalDefaultsAsync();
-            return JsonSerializer.Serialize(defaults, ToolJson.Options);
+            return ToolJson.Serialize(defaults);
         }
     }
 }

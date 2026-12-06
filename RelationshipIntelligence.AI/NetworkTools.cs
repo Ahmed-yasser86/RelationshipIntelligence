@@ -1,9 +1,7 @@
 using Microsoft.SemanticKernel;
 using ServiceContracts;
-using System;
 using System.ComponentModel;
 using System.Linq;
-using System.Text.Json;
 using System.Threading.Tasks;
 
 namespace RelationshipIntelligence.AI
@@ -27,23 +25,19 @@ namespace RelationshipIntelligence.AI
         {
             var id = ToolIds.Parse(personId);
             if (id == null)
-                return JsonSerializer.Serialize(new { error = "Invalid person id." }, ToolJson.Options);
+                return ToolJson.Serialize(new ToolResults.Failure("Invalid person id."));
             var graph = await _network.GetGraphAsync();
             var node = graph.Nodes.FirstOrDefault(n => n.PersonId == id.Value);
             if (node == null)
-                return JsonSerializer.Serialize(new { observed = false, note = "Person not present in the network graph." }, ToolJson.Options);
+                return ToolJson.Serialize(new ToolResults.Observation(false, "Person not present in the network graph."));
             var edges = graph.Edges.Where(e => e.From == id.Value || e.To == id.Value).ToList();
             var names = graph.Nodes.ToDictionary(n => n.PersonId, n => n.Name);
-            return JsonSerializer.Serialize(new
-            {
+            return ToolJson.Serialize(new ToolResults.Network.Context(
                 node,
-                neighbors = edges.Select(e => new
-                {
-                    personId = e.From == id.Value ? e.To : e.From,
-                    name = names.TryGetValue(e.From == id.Value ? e.To : e.From, out var name) ? name : "Unnamed contact",
-                    reason = e.Reason
-                })
-            }, ToolJson.Options);
+                edges.Select(e => new ToolResults.Network.Neighbor(
+                    e.From == id.Value ? e.To : e.From,
+                    names.TryGetValue(e.From == id.Value ? e.To : e.From, out var name) ? name : "Unnamed contact",
+                    e.Reason))));
         }
     }
 }

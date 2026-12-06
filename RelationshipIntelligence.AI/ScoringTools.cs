@@ -4,7 +4,6 @@ using Servicess;
 using System;
 using System.ComponentModel;
 using System.Linq;
-using System.Text.Json;
 using System.Threading.Tasks;
 
 namespace RelationshipIntelligence.AI
@@ -28,12 +27,12 @@ namespace RelationshipIntelligence.AI
         {
             var id = ToolIds.Parse(personId);
             if (id == null)
-                return JsonSerializer.Serialize(new { error = "Invalid person id." }, ToolJson.Options);
+                return ToolJson.Serialize(new ToolResults.Failure("Invalid person id."));
             var queue = await _scoring.GetQueueAsync(200);
             var row = queue.FirstOrDefault(q => q.PersonId == id.Value);
             if (row == null)
-                return JsonSerializer.Serialize(new { observed = false, note = "No scored state. The person may be unscored or unknown." }, ToolJson.Options);
-            return JsonSerializer.Serialize(row, ToolJson.Options);
+                return ToolJson.Serialize(new ToolResults.Observation(false, "No scored state. The person may be unscored or unknown."));
+            return ToolJson.Serialize(row);
         }
 
         [KernelFunction, Description("Get the scored trajectory history (urgency/strength over time) for one person. Read-only.")]
@@ -42,9 +41,9 @@ namespace RelationshipIntelligence.AI
         {
             var id = ToolIds.Parse(personId);
             if (id == null)
-                return JsonSerializer.Serialize(new { error = "Invalid person id." }, ToolJson.Options);
+                return ToolJson.Serialize(new ToolResults.Failure("Invalid person id."));
             var history = await _scoring.GetHistoryAsync(id.Value);
-            return JsonSerializer.Serialize(history, ToolJson.Options);
+            return ToolJson.Serialize(history);
         }
 
         [KernelFunction, Description("Get the attention queue: ranked relationships with reasons, bands, and event signals. Deterministic ranking. Read-only.")]
@@ -52,7 +51,7 @@ namespace RelationshipIntelligence.AI
             [Description("Maximum rows to return.")] int top = 10)
         {
             var queue = await _scoring.GetQueueAsync(Math.Clamp(top, 1, 50));
-            return JsonSerializer.Serialize(queue, ToolJson.Options);
+            return ToolJson.Serialize(queue);
         }
 
         [KernelFunction, Description("Find relationships whose silence exceeds their own measured rhythm. Deterministic. Read-only.")]
@@ -66,16 +65,14 @@ namespace RelationshipIntelligence.AI
                     && (now.ToUniversalTime() - q.LastContactAtUtc.Value.ToUniversalTime()).TotalDays > q.CadenceReferenceDays.Value)
                 .OrderByDescending(q => (now.ToUniversalTime() - q.LastContactAtUtc!.Value.ToUniversalTime()).TotalDays / Math.Max(1, q.CadenceReferenceDays!.Value))
                 .Take(Math.Clamp(top, 1, 50))
-                .Select(q => new
-                {
+                .Select(q => new ToolResults.Scoring.OutsideCadence(
                     q.PersonId,
                     q.Name,
                     q.Band,
-                    silenceDays = q.SilenceDays ?? TieDecayModel.SilenceDays(q.LastContactAtUtc, now),
-                    rhythmDays = Math.Round(q.CadenceReferenceDays!.Value),
-                    ratio = Math.Round((now.ToUniversalTime() - q.LastContactAtUtc.Value.ToUniversalTime()).TotalDays / Math.Max(1, q.CadenceReferenceDays.Value), 1)
-                });
-            return JsonSerializer.Serialize(outside, ToolJson.Options);
+                    q.SilenceDays ?? TieDecayModel.SilenceDays(q.LastContactAtUtc, now),
+                    Math.Round(q.CadenceReferenceDays!.Value),
+                    Math.Round((now.ToUniversalTime() - q.LastContactAtUtc.Value.ToUniversalTime()).TotalDays / Math.Max(1, q.CadenceReferenceDays.Value), 1)));
+            return ToolJson.Serialize(outside);
         }
 
         [KernelFunction, Description("Find relationships with recent trajectory movement using consecutive state snapshots. Read-only.")]
@@ -87,16 +84,14 @@ namespace RelationshipIntelligence.AI
                 .Where(q => q.SilenceQuantile != null)
                 .OrderByDescending(q => q.UrgencyScore)
                 .Take(Math.Clamp(top, 1, 50))
-                .Select(q => new
-                {
+                .Select(q => new ToolResults.Scoring.RecentChange(
                     q.PersonId,
                     q.Name,
                     q.Band,
-                    urgency = Math.Round(q.UrgencyScore),
-                    silenceVsHistory = q.SilenceQuantile == null ? (string?)null :
-                        $"longer than {Math.Round(q.SilenceQuantile.Value * 100)}% of past gaps"
-                });
-            return JsonSerializer.Serialize(changes, ToolJson.Options);
+                    Math.Round(q.UrgencyScore),
+                    q.SilenceQuantile == null ? null :
+                        $"longer than {Math.Round(q.SilenceQuantile.Value * 100)}% of past gaps"));
+            return ToolJson.Serialize(changes);
         }
 
         [KernelFunction, Description("Explain why a relationship is in the attention queue: full evidence trail in words. Deterministic. Read-only.")]
@@ -105,26 +100,23 @@ namespace RelationshipIntelligence.AI
         {
             var id = ToolIds.Parse(personId);
             if (id == null)
-                return JsonSerializer.Serialize(new { error = "Invalid person id." }, ToolJson.Options);
+                return ToolJson.Serialize(new ToolResults.Failure("Invalid person id."));
             var queue = await _scoring.GetQueueAsync(200);
             var row = queue.FirstOrDefault(q => q.PersonId == id.Value);
             if (row == null)
-                return JsonSerializer.Serialize(new { observed = false, note = "Not currently in the attention queue." }, ToolJson.Options);
-            var silenceExact = row.LastContactAtUtc == null ? (double?)null : (DateTime.UtcNow.ToUniversalTime() - row.LastContactAtUtc.Value.ToUniversalTime()).TotalDays;
+                return ToolJson.Serialize(new ToolResults.Observation(false, "Not currently in the attention queue."));
             var silenceDays = row.SilenceDays ?? TieDecayModel.SilenceDays(row.LastContactAtUtc, DateTime.UtcNow);
-            return JsonSerializer.Serialize(new
-            {
+            return ToolJson.Serialize(new ToolResults.Scoring.AttentionExplanation(
                 row.Name,
                 row.Band,
-                urgency = Math.Round(row.UrgencyScore),
-                interactions = row.InteractionCount,
-                evidence = row.EvidenceStatus,
-                rhythm = row.CadenceReferenceDays == null ? "not measured" : $"~{Math.Round(row.CadenceReferenceDays.Value)} days",
-                silence = silenceDays == null ? "no contact recorded" : $"{silenceDays} days",
-                quantile = row.SilenceQuantile == null ? "not enough history" : $"longer than {Math.Round(row.SilenceQuantile.Value * 100)}% of past gaps",
-                bridge = row.IsBridge,
-                upcomingEvents = row.UpcomingEvents.Select(e => $"{e.Title} in {e.InDays}d")
-            }, ToolJson.Options);
+                Math.Round(row.UrgencyScore),
+                row.InteractionCount,
+                row.EvidenceStatus,
+                row.CadenceReferenceDays == null ? "not measured" : $"~{Math.Round(row.CadenceReferenceDays.Value)} days",
+                silenceDays == null ? "no contact recorded" : $"{silenceDays} days",
+                row.SilenceQuantile == null ? "not enough history" : $"longer than {Math.Round(row.SilenceQuantile.Value * 100)}% of past gaps",
+                row.IsBridge,
+                row.UpcomingEvents.Select(e => $"{e.Title} in {e.InDays}d")));
         }
 
         [KernelFunction, Description("Analyze cadence vs silence for one person: reference rhythm, current silence, quantile, interpretation. Deterministic. Read-only.")]
@@ -133,25 +125,24 @@ namespace RelationshipIntelligence.AI
         {
             var id = ToolIds.Parse(personId);
             if (id == null)
-                return JsonSerializer.Serialize(new { error = "Invalid person id." }, ToolJson.Options);
+                return ToolJson.Serialize(new ToolResults.Failure("Invalid person id."));
             var queue = await _scoring.GetQueueAsync(200);
             var row = queue.FirstOrDefault(q => q.PersonId == id.Value);
             if (row == null)
-                return JsonSerializer.Serialize(new { observed = false, note = "No scored state." }, ToolJson.Options);
+                return ToolJson.Serialize(new ToolResults.Observation(false, "No scored state."));
             var silence = row.LastContactAtUtc == null ? (double?)null : (DateTime.UtcNow.ToUniversalTime() - row.LastContactAtUtc.Value.ToUniversalTime()).TotalDays;
             var pastRhythm = silence != null && row.CadenceReferenceDays != null && silence > row.CadenceReferenceDays.Value;
-            return JsonSerializer.Serialize(new
-            {
-                referenceDays = row.CadenceReferenceDays,
-                measured = row.EvidenceStatus == "Established",
-                silenceDays = row.SilenceDays ?? TieDecayModel.SilenceDays(row.LastContactAtUtc, DateTime.UtcNow),
+            var ratio = silence != null && row.CadenceReferenceDays != null && row.CadenceReferenceDays.Value > 0
+                ? Math.Round(silence.Value / row.CadenceReferenceDays.Value, 1) : (double?)null;
+            return ToolJson.Serialize(new ToolResults.Scoring.CadenceAnalysis(
+                row.CadenceReferenceDays,
+                row.EvidenceStatus == "Established",
+                row.SilenceDays ?? TieDecayModel.SilenceDays(row.LastContactAtUtc, DateTime.UtcNow),
                 pastRhythm,
-                ratio = silence != null && row.CadenceReferenceDays != null && row.CadenceReferenceDays.Value > 0
-                    ? Math.Round(silence.Value / row.CadenceReferenceDays.Value, 1) : (double?)null,
-                interpretation = pastRhythm
+                ratio,
+                pastRhythm
                     ? "Silence has passed the usual rhythm; attention is justified by the data."
-                    : "Within or without a measured rhythm; silence alone does not justify urgency."
-            }, ToolJson.Options);
+                    : "Within or without a measured rhythm; silence alone does not justify urgency."));
         }
 
         [KernelFunction, Description("Summarize how a relationship changed: band, urgency, silence trajectory, recent events. Deterministic. Read-only.")]
@@ -160,19 +151,17 @@ namespace RelationshipIntelligence.AI
         {
             var id = ToolIds.Parse(personId);
             if (id == null)
-                return JsonSerializer.Serialize(new { error = "Invalid person id." }, ToolJson.Options);
+                return ToolJson.Serialize(new ToolResults.Failure("Invalid person id."));
             var queue = await _scoring.GetQueueAsync(200);
             var row = queue.FirstOrDefault(q => q.PersonId == id.Value);
             if (row == null)
-                return JsonSerializer.Serialize(new { observed = false, note = "No scored state." }, ToolJson.Options);
+                return ToolJson.Serialize(new ToolResults.Observation(false, "No scored state."));
             var history = await _scoring.GetHistoryAsync(id.Value);
-            return JsonSerializer.Serialize(new
-            {
+            return ToolJson.Serialize(new ToolResults.Scoring.Changes(
                 row.Name,
-                current = new { row.Band, urgency = Math.Round(row.UrgencyScore), row.InteractionCount },
-                snapshots = history,
-                note = "Band and urgency reflect the latest recomputation; snapshots show the path."
-            }, ToolJson.Options);
+                new ToolResults.Scoring.CurrentState(row.Band, Math.Round(row.UrgencyScore), row.InteractionCount),
+                history,
+                "Band and urgency reflect the latest recomputation; snapshots show the path."));
         }
     }
 }

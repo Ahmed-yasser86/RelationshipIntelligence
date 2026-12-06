@@ -75,8 +75,15 @@ transient failures, half-open probe, capped open window.
 Tests: opens, rejects fast, closes after a successful probe.
 Acceptance: failure costs one probe, not a full retry budget per turn.
 
-### A5 · Fallback model (P2) · DEFERRED
-Reason: needs a second provider/model configured per user; revisit after A4.
+### A5 · Fallback model (P2) · DONE
+Change: `FallbackChatCompletionService` tries the primary then one configured
+fallback model. Caller cancellation is never retried on the fallback; streaming
+stays on the primary. `KernelFactory` wraps the connector only when
+`Ai:FallbackModel` (or the `Ai__FallbackModel` environment variable) differs
+from the primary model, so behavior is unchanged when unset.
+Tests: primary succeeds (no fallback), primary fails (fallback answers), both
+fail (fallback error), cancellation, attribute delegation, and factory wiring
+for none / same / different fallback.
 
 ---
 

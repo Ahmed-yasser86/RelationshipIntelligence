@@ -136,7 +136,9 @@ builder.Services.AddScoped<IAiProviderSettingsService, AiProviderSettingsService
 builder.Services.AddScoped<AiProviderSettingsRepositoryContract, AiProviderSettingsRepository>();
 builder.Services.AddDataProtection();
 builder.Services.AddSingleton<IApiKeyProtector, ApiKeyProtector>();
-builder.Services.AddScoped<KernelFactory>();
+builder.Services.AddScoped<KernelFactory>(sp => new KernelFactory(
+    sp.GetRequiredService<IAiProviderSettingsService>(),
+    sp.GetService<IConfiguration>()?["Ai:FallbackModel"]));
 builder.Services.AddScoped<IKernelFactory>(sp => sp.GetRequiredService<KernelFactory>());
 builder.Services.AddScoped<ChatCallExecutor>();
 builder.Services.AddScoped<CopilotRouter>();

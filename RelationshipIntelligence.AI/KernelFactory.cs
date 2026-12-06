@@ -1,4 +1,6 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.SemanticKernel;
+using Microsoft.SemanticKernel.ChatCompletion;
 using Microsoft.SemanticKernel.Connectors.OpenAI;
 using ServiceContracts;
 using System;
@@ -23,10 +25,12 @@ namespace RelationshipIntelligence.AI
     public sealed class KernelFactory : IKernelFactory
     {
         private readonly IAiProviderSettingsService _settingsService;
+        private readonly string? _fallbackModel;
 
-        public KernelFactory(IAiProviderSettingsService settingsService)
+        public KernelFactory(IAiProviderSettingsService settingsService, string? fallbackModel = null)
         {
             _settingsService = settingsService;
+            _fallbackModel = fallbackModel;
         }
 
         public async Task<Kernel> CreateAsync(RelationshipPlugin? plugin = null)
@@ -42,10 +46,16 @@ namespace RelationshipIntelligence.AI
                 : settings.BaseUrl.Trim().TrimEnd('/');
 
             var builder = Kernel.CreateBuilder();
-            builder.AddOpenAIChatCompletion(
-                modelId: settings.Model.Trim(),
-                endpoint: new Uri(endpoint),
-                apiKey: apiKey);
+#pragma warning disable SKEXP0010 // The connector constructor is experimental, exactly like AddOpenAIChatCompletion.
+            var primary = new OpenAIChatCompletionService(settings.Model.Trim(), new Uri(endpoint), apiKey);
+            IChatCompletionService chat = string.IsNullOrWhiteSpace(_fallbackModel)
+                || string.Equals(_fallbackModel.Trim(), settings.Model.Trim(), StringComparison.OrdinalIgnoreCase)
+                    ? primary
+                    : new FallbackChatCompletionService(
+                        primary,
+                        new OpenAIChatCompletionService(_fallbackModel.Trim(), new Uri(endpoint), apiKey));
+#pragma warning restore SKEXP0010
+            builder.Services.AddSingleton(chat);
 
             var kernel = builder.Build();
             if (plugin != null)

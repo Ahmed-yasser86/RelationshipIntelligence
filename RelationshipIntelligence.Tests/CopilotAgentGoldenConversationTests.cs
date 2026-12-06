@@ -52,6 +52,7 @@ namespace CRUDTests
             var preferences = Mock.Of<IRelationshipPreferenceService>();
             var copilot = Mock.Of<ICopilotService>();
             var outreach = Mock.Of<IOutreachService>();
+            var chatCalls = new ChatCallExecutor(NullLogger<ChatCallExecutor>.Instance);
 
             return new CopilotAgent(
                 new ScriptedKernelFactory(_chat),
@@ -70,7 +71,8 @@ namespace CRUDTests
                 outreach,
                 meetings,
                 new KeyedAsyncLock(),
-                new ChatCallExecutor(NullLogger<ChatCallExecutor>.Instance),
+                chatCalls,
+                new CopilotRouter(chatCalls, _currentUser.Object, NullLogger<CopilotRouter>.Instance),
                 NullLogger<CopilotAgent>.Instance);
         }
 

@@ -18,22 +18,6 @@ namespace RelationshipIntelligence.AI
 {
     public sealed class CopilotAgent : ICopilotAgent
     {
-        private const string GoalPrompt = """
-            Route the user's relationship-assistant request to exactly one lane. Respond with EXACTLY this JSON and nothing else:
-            {"goal":"greet|answer|act|meeting|outreach|unknown",
-             "personRefs":["names mentioned"],
-             "isExplicitInstruction":true|false,
-             "needsClarification":true|false,
-             "clarificationPrompt":"..."|null}
-            Lanes (pick one):
-            - greet: hellos, capability questions, small talk.
-            - answer: any question answered by reading data (who/what/when/why about contacts, orgs, interactions, events, meetings, outreach, memories, queue, digest, reminders, preferences). DEFAULT for questions.
-            - act: the message itself orders ONE concrete mutation ("log a call with Salma", "remind me about X every 10 days", "create ..."). isExplicitInstruction true ONLY here.
-            - meeting: plan/log/process a meeting (participants, agenda, transcript, brief).
-            - outreach: build a contact batch, drafts, approve drafts, channel choice.
-            Rules: needsClarification true only when required information is missing (action on nobody, meeting with nobody). Never invent names: personRefs contains ONLY names literally present in the message.
-            """;
-
         private readonly IKernelFactory _kernels;
         private readonly IAgentSessionStore _sessions;
         private readonly ICurrentUserService _currentUser;
@@ -47,6 +31,7 @@ namespace RelationshipIntelligence.AI
         private readonly IMeetingService _meetings;
         private readonly KeyedAsyncLock _sessionLocks;
         private readonly ChatCallExecutor _chatCalls;
+        private readonly CopilotRouter _router;
         private readonly ILogger<CopilotAgent> _logger;
 
         public CopilotAgent(
@@ -63,6 +48,7 @@ namespace RelationshipIntelligence.AI
             IMeetingService meetings,
             KeyedAsyncLock sessionLocks,
             ChatCallExecutor chatCalls,
+            CopilotRouter router,
             ILogger<CopilotAgent> logger)
         {
             _kernels = kernels;
@@ -78,6 +64,7 @@ namespace RelationshipIntelligence.AI
             _meetings = meetings;
             _sessionLocks = sessionLocks;
             _chatCalls = chatCalls;
+            _router = router;
             _logger = logger;
         }
 
@@ -119,7 +106,7 @@ namespace RelationshipIntelligence.AI
             // No keyword/regex routing anywhere in the chat path: every
             // capability the chat offers is an agent tool, and the model
             // picks the tool — including mention resolution below.
-            var goal = await ClassifyAsync(kernel, session, request, cancellationToken);
+            var goal = await _router.ClassifyAsync(kernel, session, request, cancellationToken);
             var response = new AgentResponse
             {
                 SessionId = session.SessionId,
@@ -164,60 +151,6 @@ namespace RelationshipIntelligence.AI
                 session.MeetingId = context.MeetingId;
             if (context.BatchId != null && session.BatchId == null)
                 session.BatchId = context.BatchId;
-        }
-
-        private sealed class GoalClassification
-        {
-            public string Goal { get; set; } = "unknown";
-            public List<string> PersonRefs { get; set; } = new();
-            public bool IsExplicitInstruction { get; set; }
-            public bool NeedsClarification { get; set; }
-            public string? ClarificationPrompt { get; set; }
-        }
-
-        private async Task<GoalClassification> ClassifyAsync(Kernel kernel, AgentSession session, AgentChatRequest request, CancellationToken cancellationToken)
-        {
-            var chat = kernel.GetRequiredService<IChatCompletionService>();
-            var history = new ChatHistory(GoalPrompt);
-            history.AddUserMessage(
-                $"Current task: {session.CurrentTask ?? "none"}. " +
-                $"Known person in focus: {(session.PersonId == null ? "none" : session.PersonId.ToString())}. " +
-                $"Recent turns: {string.Join(" | ", AgentHistorySanitizer.Sanitize(request.History).TakeLast(4).Select(t => $"{t.Role}: {t.Text}"))}\n" +
-                $"Message: {request.Message.Trim()}");
-            try
-            {
-                var content = await _chatCalls.CompleteAsync(
-                    chat,
-                    history,
-                    new OpenAIPromptExecutionSettings
-                    {
-                        Temperature = 0,
-                        MaxTokens = 400
-                    },
-                    kernel,
-                    cancellationToken: cancellationToken,
-                    breakerKey: _currentUser.UserId?.ToString());
-                var json = ExtractJson(content);
-                var parsed = JsonSerializer.Deserialize<GoalClassification>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-                if (parsed != null && !string.IsNullOrWhiteSpace(parsed.Goal))
-                    return parsed;
-            }
-            catch (CopilotNotConfiguredException) { throw; }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Goal classification fell back to conversational handling");
-            }
-            return new GoalClassification { Goal = "unknown" };
-        }
-
-        private static string ExtractJson(string content)
-        {
-            var start = content.IndexOf('{');
-            var end = content.LastIndexOf('}');
-            if (start < 0 || end <= start)
-                throw new CopilotUnavailableException("The assistant returned an unparseable classification.");
-            return content.Substring(start, end - start + 1);
         }
 
         private async Task<List<(Guid Id, string Name, string? Org, string? Role)>> ResolveDetailedCandidatesAsync(string name)

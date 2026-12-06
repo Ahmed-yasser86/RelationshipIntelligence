@@ -139,6 +139,7 @@ builder.Services.AddSingleton<IApiKeyProtector, ApiKeyProtector>();
 builder.Services.AddScoped<KernelFactory>();
 builder.Services.AddScoped<IKernelFactory>(sp => sp.GetRequiredService<KernelFactory>());
 builder.Services.AddScoped<ChatCallExecutor>();
+builder.Services.AddScoped<CopilotRouter>();
 builder.Services.AddSingleton<ProviderCircuitBreaker>();
 builder.Services.AddSingleton<AiUsageMeter>();
 builder.Services.AddSingleton<KeyedAsyncLock>();

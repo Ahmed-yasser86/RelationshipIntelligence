@@ -34,6 +34,7 @@ namespace CRUDTests
 
             var currentUser = new Mock<ICurrentUserService>();
             currentUser.SetupGet(u => u.UserId).Returns(Guid.NewGuid());
+            var chatCalls = new ChatCallExecutor(NullLogger<ChatCallExecutor>.Instance);
 
             return new CopilotAgent(
                 new KernelFactory(settings.Object),
@@ -50,7 +51,8 @@ namespace CRUDTests
                 outreach,
                 meetings,
                 new KeyedAsyncLock(),
-                new ChatCallExecutor(NullLogger<ChatCallExecutor>.Instance),
+                chatCalls,
+                new CopilotRouter(chatCalls, currentUser.Object, NullLogger<CopilotRouter>.Instance),
                 NullLogger<CopilotAgent>.Instance);
         }
 

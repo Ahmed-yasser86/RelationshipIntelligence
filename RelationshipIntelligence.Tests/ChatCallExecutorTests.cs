@@ -176,6 +176,56 @@ namespace CRUDTests
             chat.Calls.Should().Be(0);
         }
 
+        [Fact]
+        public async Task Complete_RecordsProviderTokenUsage()
+        {
+            var meter = new AiUsageMeter(new AiUsageOptions
+            {
+                DailyTokenLimit = 1000,
+                Clock = () => DateTimeOffset.UtcNow
+            });
+            var chat = Chat().ReplyWithUsage("ok", 42);
+            var executor = new ChatCallExecutor(
+                NullLogger<ChatCallExecutor>.Instance,
+                new ChatResilienceOptions { Delay = (_, _) => Task.CompletedTask },
+                usageMeter: meter);
+
+            await executor.CompleteAsync(
+                chat,
+                new ChatHistory("system"),
+                new Microsoft.SemanticKernel.Connectors.OpenAI.OpenAIPromptExecutionSettings(),
+                _kernel,
+                breakerKey: "user-a");
+
+            meter.UsedToday("user-a").Should().Be(42);
+        }
+
+        [Fact]
+        public async Task Complete_ExhaustedMeter_FailsFastWithoutCallingTheProvider()
+        {
+            var meter = new AiUsageMeter(new AiUsageOptions
+            {
+                DailyTokenLimit = 10,
+                Clock = () => DateTimeOffset.UtcNow
+            });
+            meter.Record("user-a", 10);
+            var chat = Chat().Reply("should not run");
+            var executor = new ChatCallExecutor(
+                NullLogger<ChatCallExecutor>.Instance,
+                new ChatResilienceOptions { Delay = (_, _) => Task.CompletedTask },
+                usageMeter: meter);
+
+            var act = () => executor.CompleteAsync(
+                chat,
+                new ChatHistory("system"),
+                new Microsoft.SemanticKernel.Connectors.OpenAI.OpenAIPromptExecutionSettings(),
+                _kernel,
+                breakerKey: "user-a");
+
+            await act.Should().ThrowAsync<CopilotUnavailableException>();
+            chat.Calls.Should().Be(0);
+        }
+
         private sealed class ScriptedChat : IChatCompletionService
         {
             private readonly Queue<Func<CancellationToken, Task<IReadOnlyList<ChatMessageContent>>>> _steps = new();
@@ -186,6 +236,18 @@ namespace CRUDTests
 
             public ScriptedChat Reply(string content) => Then(_ => Task.FromResult<IReadOnlyList<ChatMessageContent>>(
                 new[] { new ChatMessageContent(AuthorRole.Assistant, content) }));
+
+            public ScriptedChat ReplyWithUsage(string content, long tokens) => Then(_ =>
+                Task.FromResult<IReadOnlyList<ChatMessageContent>>(new[]
+                {
+                    new ChatMessageContent(
+                        AuthorRole.Assistant,
+                        content,
+                        metadata: new Dictionary<string, object?>
+                        {
+                            ["Usage"] = new Microsoft.Extensions.AI.UsageDetails { TotalTokenCount = tokens }
+                        })
+                }));
 
             public ScriptedChat Fail(Exception exception) => Then(_ => Task.FromException<IReadOnlyList<ChatMessageContent>>(exception));
 

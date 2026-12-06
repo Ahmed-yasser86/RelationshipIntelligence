@@ -32,15 +32,18 @@ namespace RelationshipIntelligence.AI
         private readonly ILogger<ChatCallExecutor> _logger;
         private readonly ChatResilienceOptions _options;
         private readonly ProviderCircuitBreaker? _breaker;
+        private readonly AiUsageMeter? _usageMeter;
 
         public ChatCallExecutor(
             ILogger<ChatCallExecutor> logger,
             ChatResilienceOptions? options = null,
-            ProviderCircuitBreaker? breaker = null)
+            ProviderCircuitBreaker? breaker = null,
+            AiUsageMeter? usageMeter = null)
         {
             _logger = logger;
             _options = options ?? new ChatResilienceOptions();
             _breaker = breaker;
+            _usageMeter = usageMeter;
         }
 
         /// <summary>
@@ -66,6 +69,10 @@ namespace RelationshipIntelligence.AI
                 throw new CopilotUnavailableException(
                     "The AI provider has failed repeatedly. Wait a moment before trying again.");
 
+            if (breakerKey != null && (_usageMeter?.IsExhausted(breakerKey) ?? false))
+                throw new CopilotUnavailableException(
+                    "Today's AI usage limit is reached. Try again tomorrow or raise the limit in Setup.");
+
             var maxAttempts = Math.Max(1, _options.MaxAttempts);
             for (var attempt = 1; ; attempt++)
             {
@@ -79,6 +86,7 @@ namespace RelationshipIntelligence.AI
                         .GetChatMessageContentsAsync(history, settings, kernel, attemptCts.Token)
                         .ConfigureAwait(false);
                     _breaker?.RecordSuccess(breakerKey!);
+                    _usageMeter?.Record(breakerKey!, TokenCount(responses));
                     return (responses.FirstOrDefault()?.Content ?? string.Empty).Trim();
                 }
                 catch (Exception ex) when (
@@ -125,5 +133,25 @@ namespace RelationshipIntelligence.AI
             System.IO.IOException => true,
             _ => false
         };
+
+        /// <summary>
+        /// Reads the provider-reported usage when the connector supplies it.
+        /// Missing metadata counts as zero: never invent a cost.
+        /// </summary>
+        private static int TokenCount(System.Collections.Generic.IReadOnlyList<ChatMessageContent> responses)
+        {
+            foreach (var response in responses)
+            {
+                if (response.Metadata != null
+                    && response.Metadata.TryGetValue("Usage", out var raw)
+                    && raw is Microsoft.Extensions.AI.UsageDetails usage)
+                {
+                    var total = usage.TotalTokenCount
+                        ?? ((usage.InputTokenCount ?? 0) + (usage.OutputTokenCount ?? 0));
+                    return (int)Math.Min(int.MaxValue, total);
+                }
+            }
+            return 0;
+        }
     }
 }

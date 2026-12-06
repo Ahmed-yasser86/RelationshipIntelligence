@@ -111,9 +111,14 @@ Change: cap each tool result (rows and characters) with an explicit
 Tests: small result untouched; large result truncated with counts.
 Acceptance: worst-case turn context is bounded.
 
-### B5 · Per-user token/cost budget (P2) · TODO
-Change: count tokens per user per day from provider usage; soft warn, hard stop.
-Tests: under/over budget, reset at midnight UTC.
+### B5 · Per-user token/cost budget (P2) · DONE
+Change: `AiUsageMeter` counts provider-reported tokens per user per UTC day;
+`ChatCallExecutor` refuses a call once the daily limit is spent and records
+usage from the response metadata (missing metadata counts as zero).
+Tests: accumulate, exhaustive limit, next-day reset, key isolation, ignored
+non-positive input; executor records 42 tokens and fails fast when exhausted.
+Note: in-memory like the session store; swap the meter for a persistent store
+when running more than one instance.
 
 ### B6 · Demo credentials out of the client bundle (P2) · TODO
 Problem: the recruiter demo e-mail/password ship in the JS bundle.

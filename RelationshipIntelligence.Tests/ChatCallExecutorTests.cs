@@ -150,6 +150,32 @@ namespace CRUDTests
             chat.Calls.Should().Be(1);
         }
 
+        [Fact]
+        public async Task Complete_OpenCircuit_FailsFastWithoutCallingTheProvider()
+        {
+            var breaker = new ProviderCircuitBreaker(new CircuitBreakerOptions
+            {
+                FailureThreshold = 1,
+                Clock = () => DateTimeOffset.UtcNow
+            });
+            breaker.RecordFailure("user-a");
+            var chat = Chat().Reply("should not run");
+            var executor = new ChatCallExecutor(
+                NullLogger<ChatCallExecutor>.Instance,
+                new ChatResilienceOptions { Delay = (_, _) => Task.CompletedTask },
+                breaker);
+
+            var act = () => executor.CompleteAsync(
+                chat,
+                new ChatHistory("system"),
+                new Microsoft.SemanticKernel.Connectors.OpenAI.OpenAIPromptExecutionSettings(),
+                _kernel,
+                breakerKey: "user-a");
+
+            await act.Should().ThrowAsync<CopilotUnavailableException>();
+            chat.Calls.Should().Be(0);
+        }
+
         private sealed class ScriptedChat : IChatCompletionService
         {
             private readonly Queue<Func<CancellationToken, Task<IReadOnlyList<ChatMessageContent>>>> _steps = new();

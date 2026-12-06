@@ -27,5 +27,8 @@ namespace ServiceContracts.DTOs.AgentDTOs
         /// chain-of-thought. Rendered as progress while the agent investigates.
         /// </summary>
         public List<string> Activity { get; set; } = new();
+
+        /// <summary>Version of the prompt set that produced this answer.</summary>
+        public string PromptVersion { get; set; } = string.Empty;
     }
 }

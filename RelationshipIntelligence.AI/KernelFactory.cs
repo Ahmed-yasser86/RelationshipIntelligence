@@ -7,11 +7,20 @@ using System.Threading.Tasks;
 namespace RelationshipIntelligence.AI
 {
     /// <summary>
+    /// Builds a kernel for one request. An interface so tests can supply a
+    /// scripted chat service without a live provider.
+    /// </summary>
+    public interface IKernelFactory
+    {
+        Task<Kernel> CreateAsync(RelationshipPlugin? plugin = null);
+    }
+
+    /// <summary>
     /// Builds a Semantic Kernel instance from the current user's provider settings.
     /// One OpenAI-compatible connector covers OpenAI, Gemini, and custom endpoints:
     /// only the base URL, model, and key differ.
     /// </summary>
-    public sealed class KernelFactory
+    public sealed class KernelFactory : IKernelFactory
     {
         private readonly IAiProviderSettingsService _settingsService;
 

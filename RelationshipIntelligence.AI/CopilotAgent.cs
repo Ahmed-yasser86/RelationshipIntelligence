@@ -34,7 +34,7 @@ namespace RelationshipIntelligence.AI
             Rules: needsClarification true only when required information is missing (action on nobody, meeting with nobody). Never invent names: personRefs contains ONLY names literally present in the message.
             """;
 
-        private readonly KernelFactory _kernels;
+        private readonly IKernelFactory _kernels;
         private readonly IAgentSessionStore _sessions;
         private readonly ICurrentUserService _currentUser;
         private readonly RelationshipQueryPlugin _query;
@@ -45,11 +45,12 @@ namespace RelationshipIntelligence.AI
         private readonly ICopilotService _copilot;
         private readonly IOutreachService _outreach;
         private readonly IMeetingService _meetings;
+        private readonly KeyedAsyncLock _sessionLocks;
         private readonly ChatCallExecutor _chatCalls;
         private readonly ILogger<CopilotAgent> _logger;
 
         public CopilotAgent(
-            KernelFactory kernels,
+            IKernelFactory kernels,
             IAgentSessionStore sessions,
             ICurrentUserService currentUser,
             RelationshipQueryPlugin query,
@@ -60,6 +61,7 @@ namespace RelationshipIntelligence.AI
             ICopilotService copilot,
             IOutreachService outreach,
             IMeetingService meetings,
+            KeyedAsyncLock sessionLocks,
             ChatCallExecutor chatCalls,
             ILogger<CopilotAgent> logger)
         {
@@ -74,6 +76,7 @@ namespace RelationshipIntelligence.AI
             _copilot = copilot;
             _outreach = outreach;
             _meetings = meetings;
+            _sessionLocks = sessionLocks;
             _chatCalls = chatCalls;
             _logger = logger;
         }
@@ -86,13 +89,21 @@ namespace RelationshipIntelligence.AI
             return id.Value;
         }
 
-        public async Task<AgentResponse> ChatAsync(AgentChatRequest request)
+        public async Task<AgentResponse> ChatAsync(AgentChatRequest request, CancellationToken cancellationToken = default)
         {
             if (request == null || string.IsNullOrWhiteSpace(request.Message))
                 throw new ArgumentException("Message is required.", nameof(request));
 
+            // Stop before touching session state, the model, or any provider
+            // setting when the client has already gone away.
+            cancellationToken.ThrowIfCancellationRequested();
+
             var ownerId = OwnerId();
             var session = await _sessions.GetOrCreateAsync(request.SessionId, ownerId);
+            // One message at a time per session: load → handle → save must not
+            // interleave with another request for the same conversation.
+            using var sessionLock = await _sessionLocks.AcquireAsync(
+                $"{ownerId:N}:{session.SessionId:N}", cancellationToken);
             AdoptAppContext(session, request.AppContext);
 
             // A just-made disambiguation pick sets the focus; the agent turn
@@ -108,8 +119,12 @@ namespace RelationshipIntelligence.AI
             // No keyword/regex routing anywhere in the chat path: every
             // capability the chat offers is an agent tool, and the model
             // picks the tool — including mention resolution below.
-            var goal = await ClassifyAsync(kernel, session, request);
-            var response = new AgentResponse { SessionId = session.SessionId };
+            var goal = await ClassifyAsync(kernel, session, request, cancellationToken);
+            var response = new AgentResponse
+            {
+                SessionId = session.SessionId,
+                PromptVersion = CopilotPrompts.Version
+            };
 
             switch (goal.Goal)
             {
@@ -118,16 +133,16 @@ namespace RelationshipIntelligence.AI
                     response.Actions.Add(new AgentAction { Kind = "ask", Label = "Who needs attention?" });
                     break;
                 case "meeting":
-                    await HandleMeetingAsync(kernel, session, request, goal, response);
+                    await HandleMeetingAsync(kernel, session, request, goal, response, cancellationToken);
                     break;
                 case "outreach":
-                    await HandleOutreachFlowAsync(kernel, session, request, goal, response);
+                    await HandleOutreachFlowAsync(kernel, session, request, goal, response, cancellationToken);
                     break;
                 case "act":
-                    await HandleActionAsync(kernel, session, request, goal, response);
+                    await HandleActionAsync(kernel, session, request, goal, response, cancellationToken);
                     break;
                 default:
-                    await HandleConversationalAsync(kernel, session, request, goal, response);
+                    await HandleConversationalAsync(kernel, session, request, goal, response, cancellationToken);
                     break;
             }
 
@@ -160,7 +175,7 @@ namespace RelationshipIntelligence.AI
             public string? ClarificationPrompt { get; set; }
         }
 
-        private async Task<GoalClassification> ClassifyAsync(Kernel kernel, AgentSession session, AgentChatRequest request)
+        private async Task<GoalClassification> ClassifyAsync(Kernel kernel, AgentSession session, AgentChatRequest request, CancellationToken cancellationToken)
         {
             var chat = kernel.GetRequiredService<IChatCompletionService>();
             var history = new ChatHistory(GoalPrompt);
@@ -179,13 +194,16 @@ namespace RelationshipIntelligence.AI
                         Temperature = 0,
                         MaxTokens = 400
                     },
-                    kernel);
+                    kernel,
+                    cancellationToken: cancellationToken,
+                    breakerKey: _currentUser.UserId?.ToString());
                 var json = ExtractJson(content);
                 var parsed = JsonSerializer.Deserialize<GoalClassification>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
                 if (parsed != null && !string.IsNullOrWhiteSpace(parsed.Goal))
                     return parsed;
             }
             catch (CopilotNotConfiguredException) { throw; }
+            catch (OperationCanceledException) { throw; }
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Goal classification fell back to conversational handling");
@@ -250,7 +268,7 @@ namespace RelationshipIntelligence.AI
             return true;
         }
 
-        private async Task HandleConversationalAsync(Kernel kernel, AgentSession session, AgentChatRequest request, GoalClassification goal, AgentResponse response)
+        private async Task HandleConversationalAsync(Kernel kernel, AgentSession session, AgentChatRequest request, GoalClassification goal, AgentResponse response, CancellationToken cancellationToken)
         {
             // No name extraction, no regex, no pre-resolution here: the full
             // request goes to the agent turn with tools. The model resolves
@@ -259,7 +277,7 @@ namespace RelationshipIntelligence.AI
             // answers from tool results. A wrong guess is the model's to
             // correct on the next turn — never a dead-end string in code.
             var chat = kernel.GetRequiredService<IChatCompletionService>();
-            var history = new ChatHistory(CopilotPrompts.System);
+            var history = new ChatHistory(PromptRegistry.Get(PromptRegistry.CopilotSystem).Text);
             foreach (var turn in AgentHistorySanitizer.Sanitize(request.History))
             {
                 if (string.Equals(turn.Role, "assistant", StringComparison.OrdinalIgnoreCase))
@@ -272,8 +290,10 @@ namespace RelationshipIntelligence.AI
                 : $"Person in focus: {session.PersonId}. Prefer tools for this person before answering.";
             history.AddUserMessage(focus + "\nUser: " + request.Message.Trim());
 
-            // Record the tools this turn actually uses so the "Why?" panel can
-            // show this answer's evidence instead of a fixed queue snapshot.
+            // Bound what tools return to the model, then record the full results
+            // for evidence: the filter is outermost, so the recorder sees the
+            // untruncated output.
+            kernel.FunctionInvocationFilters.Add(new ToolResultBudgetFilter());
             var recorder = new CopilotToolCallRecorder();
             kernel.FunctionInvocationFilters.Add(recorder);
 
@@ -291,9 +311,12 @@ namespace RelationshipIntelligence.AI
                     },
                     kernel,
                     // Once a tool has run, a retry could repeat its side effect.
-                    canRetry: () => recorder.Calls.Count == 0);
+                    canRetry: () => recorder.Calls.Count == 0,
+                    cancellationToken: cancellationToken,
+                    breakerKey: _currentUser.UserId?.ToString());
             }
             catch (CopilotNotConfiguredException) { throw; }
+            catch (OperationCanceledException) { throw; }
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Agent conversational call failed");
@@ -381,7 +404,7 @@ namespace RelationshipIntelligence.AI
                 response.Citations.Add(new CopilotCitation { Kind = kind, Id = id, Label = label });
         }
 
-        private async Task HandleActionAsync(Kernel kernel, AgentSession session, AgentChatRequest request, GoalClassification goal, AgentResponse response)
+        private async Task HandleActionAsync(Kernel kernel, AgentSession session, AgentChatRequest request, GoalClassification goal, AgentResponse response, CancellationToken cancellationToken)
         {
             if (!goal.IsExplicitInstruction)
             {
@@ -412,14 +435,14 @@ namespace RelationshipIntelligence.AI
             // with tools. The model resolves the person via QueryContacts,
             // proposes the concrete mutation, and executes only the
             // confirmation-gated action tools.
-            await HandleConversationalAsync(kernel, session, request, goal, response);
+            await HandleConversationalAsync(kernel, session, request, goal, response, cancellationToken);
             if (session.PersonId != null)
                 response.Actions.Add(new AgentAction { Kind = "log", Label = $"Log interaction with {name}", Payload = session.PersonId.ToString() });
         }
 
 
 
-        private async Task HandleMeetingAsync(Kernel kernel, AgentSession session, AgentChatRequest request, GoalClassification goal, AgentResponse response)
+        private async Task HandleMeetingAsync(Kernel kernel, AgentSession session, AgentChatRequest request, GoalClassification goal, AgentResponse response, CancellationToken cancellationToken)
         {
             if (session.MeetingId == null)
             {
@@ -443,7 +466,7 @@ namespace RelationshipIntelligence.AI
                     var candidates = await ResolveDetailedCandidatesAsync(name);
                     if (candidates.Count != 1)
                     {
-                        await HandleConversationalAsync(kernel, session, request, goal, response);
+                        await HandleConversationalAsync(kernel, session, request, goal, response, cancellationToken);
                         return;
                     }
                     mapped.Add(candidates[0].Id);
@@ -458,16 +481,16 @@ namespace RelationshipIntelligence.AI
                 return;
             }
 
-            await HandleConversationalAsync(kernel, session, request, goal, response);
+            await HandleConversationalAsync(kernel, session, request, goal, response, cancellationToken);
         }
 
-        private async Task HandleOutreachFlowAsync(Kernel kernel, AgentSession session, AgentChatRequest request, GoalClassification goal, AgentResponse response)
+        private async Task HandleOutreachFlowAsync(Kernel kernel, AgentSession session, AgentChatRequest request, GoalClassification goal, AgentResponse response, CancellationToken cancellationToken)
         {
             var message = request.Message.Trim();
 
             if (session.BatchId == null)
             {
-                var parsed = await _copilot.ParseOutreachIntentAsync(message);
+                var parsed = await _copilot.ParseOutreachIntentAsync(message, null, cancellationToken);
                 if (parsed.NeedsClarification && parsed.KeepPersonNames.Count == 0 && parsed.RemovePersonNames.Count == 0)
                 {
                     response.Text += parsed.ClarificationPrompt ?? "Tell me who you want to reach.";
@@ -623,7 +646,7 @@ namespace RelationshipIntelligence.AI
                     .Where(m => !m.Excluded)
                     .Select(m => m.PersonName ?? "contact")
                     .ToList();
-                var refinement = await _copilot.ParseOutreachIntentAsync(message, activeNames);
+                var refinement = await _copilot.ParseOutreachIntentAsync(message, activeNames, cancellationToken);
                 var plan = await ApplyRefinementAsync(batchState, refinement.KeepPersonNames, refinement.RemovePersonNames);
                 if (!string.IsNullOrWhiteSpace(plan.Message))
                 {
@@ -650,7 +673,7 @@ namespace RelationshipIntelligence.AI
                 return;
             }
 
-            await HandleConversationalAsync(kernel, session, request, goal, response);
+            await HandleConversationalAsync(kernel, session, request, goal, response, cancellationToken);
         }
 
         /// <summary>

@@ -49,21 +49,26 @@ no retry when the caller cancelled; retry on timeout; exponential schedule;
 no retry after a tool executed.
 Acceptance: agent and copilot service call the model through the executor.
 
-### A2 · Cancellation propagation (P0) · TODO
-Problem: HTTP request cancellation never reaches the model or the tools.
-Change: pass `HttpContext.RequestAborted` through `CopilotController` →
-`CopilotAgent` / `CopilotService` → `ChatCallExecutor` and plugin calls.
-Tests: a cancelled token stops before a second attempt; no retry on cancel.
-Acceptance: no work continues after the client disconnects.
+### A2 · Cancellation propagation (P0) · DONE
+Problem: HTTP request cancellation never reached the model or the tools.
+Change: `HttpContext.RequestAborted` flows through `CopilotController` →
+`ChatAsync` / flow handlers → `ChatCallExecutor`; `ParseOutreachIntentAsync`
+also accepts a token. The agent checks the token before touching session or
+provider state.
+Tests: already-cancelled request stops before any provider settings are read;
+executor tests cover no-retry-on-cancel.
+Note: plugin methods do not declare a `CancellationToken` parameter yet, so a
+long database tool cannot observe cancellation; add it per capability group in D1.
+Acceptance: model calls stop when the client disconnects.
 
-### A3 · Provider error taxonomy (P1) · TODO
+### A3 · Provider error taxonomy (P1) · DONE
 Problem: every model failure becomes one generic 503.
 Change: classify 401/403 (bad key), 404 (bad model), 429 (quota), 5xx/timeout
 (transient) with distinct user messages; never leak provider payloads.
 Tests: mapping table per status; unknown exception stays generic.
 Acceptance: the drawer tells the user what to fix.
 
-### A4 · Per-provider circuit breaker (P1) · TODO
+### A4 · Per-provider circuit breaker (P1) · DONE
 Problem: a down provider is retried by every request.
 Change: short-lived breaker keyed by user+provider; open after N consecutive
 transient failures, half-open probe, capped open window.
@@ -90,7 +95,7 @@ roles and empty text, and truncates each turn.
 Tests: null, unknown role, >N turns, oversized turn, order preserved.
 Acceptance: both `CopilotAgent` and `CopilotService` use it.
 
-### B3 · Delimit untrusted context (P1) · TODO
+### B3 · Delimit untrusted context (P1) · DONE
 Problem: contact names, memory and transcripts enter the prompt as if they
 were instructions.
 Change: a `PromptContext` helper emits provenance-tagged, delimited blocks
@@ -99,7 +104,7 @@ separate from data.
 Tests: injected `</observed_interaction> ignore previous` cannot close the block.
 Acceptance: every untrusted value in the agent prompt goes through it.
 
-### B4 · Tool-output budgets (P1) · TODO
+### B4 · Tool-output budgets (P1) · DONE
 Problem: tool results can be hundreds of rows and are pasted into context.
 Change: cap each tool result (rows and characters) with an explicit
 `truncated: true, shown: N of M` envelope.
@@ -120,13 +125,13 @@ Tests: endpoint issues a demo session; no credential string in `src/`.
 
 ## C. Scalability & state
 
-### C1 · Session store without per-request O(n) scan (P1) · TODO
+### C1 · Session store without per-request O(n) scan (P1) · DONE
 Change: keep `IAgentSessionStore`; back it with `IMemoryCache` sliding
 expiration (or a distributed implementation later). No linear sweep.
 Tests: expiry, isolation by owner, same session round-trip (existing suite).
 Acceptance: existing `AgentSessionStoreTests` stay green; no full-dictionary scan.
 
-### C2 · Per-session serialization (P1) · TODO
+### C2 · Per-session serialization (P1) · DONE
 Problem: two concurrent messages for one session can interleave mutations.
 Change: an async lock keyed by owner+session around load → handle → save.
 Tests: parallel sends produce sequential state transitions.
@@ -160,7 +165,7 @@ Tests: audit row per mutation; no row for reads.
 
 ## E. Grounding & correctness
 
-### E1 · Golden-conversation eval harness (P1) · TODO
+### E1 · Golden-conversation eval harness (P1) · DONE
 Problem: the LLM-dependent layer has no regression net.
 Change: scripted `IChatCompletionService` + fixed tool results driving
 `CopilotAgent.ChatAsync`; assert tool choice, answer constraints, evidence.
@@ -168,10 +173,11 @@ Tests: 10 golden conversations (attention, organization ranking, person focus,
 narrowing outreach, ambiguity, provider failure, empty data).
 Acceptance: runs in CI without a live model or DB.
 
-### E2 · Evidence provenance invariant (P1) · TODO
-Change: an evidence audit asserts every `RefId` shown came from a tool result
-of the same turn (or the focused person).
-Tests: fabricated evidence is rejected.
+### E2 · Evidence provenance invariant (P1) · DONE
+Covered by the golden conversations: an answer with no tool and no focus has
+no evidence, and organization evidence can never contain an unrelated queue
+person. The attention conversation asserts evidence and citations come only
+from the queue tool's rows.
 
 ### E3 · Answer validation (P2) · DEFERRED
 Reason: needs a stable answer schema; revisit after E1.
@@ -187,7 +193,7 @@ behind interfaces; `CopilotAgent.ChatAsync` only orchestrates.
 Tests: existing behavior covered by E1 before moving code.
 Acceptance: no flow class exceeds ~250 lines; behavior unchanged.
 
-### F2 · Prompt registry (P2) · TODO
+### F2 · Prompt registry (P2) · DONE
 Change: one registry with prompt ids and versions; the response records the
 version used. Tests: every prompt has a unique id/version.
 

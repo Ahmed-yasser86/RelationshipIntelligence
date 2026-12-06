@@ -31,11 +31,16 @@ namespace RelationshipIntelligence.AI
     {
         private readonly ILogger<ChatCallExecutor> _logger;
         private readonly ChatResilienceOptions _options;
+        private readonly ProviderCircuitBreaker? _breaker;
 
-        public ChatCallExecutor(ILogger<ChatCallExecutor> logger, ChatResilienceOptions? options = null)
+        public ChatCallExecutor(
+            ILogger<ChatCallExecutor> logger,
+            ChatResilienceOptions? options = null,
+            ProviderCircuitBreaker? breaker = null)
         {
             _logger = logger;
             _options = options ?? new ChatResilienceOptions();
+            _breaker = breaker;
         }
 
         /// <summary>
@@ -49,12 +54,17 @@ namespace RelationshipIntelligence.AI
             PromptExecutionSettings settings,
             Kernel kernel,
             Func<bool>? canRetry = null,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            string? breakerKey = null)
         {
             ArgumentNullException.ThrowIfNull(chat);
             ArgumentNullException.ThrowIfNull(history);
             ArgumentNullException.ThrowIfNull(settings);
             ArgumentNullException.ThrowIfNull(kernel);
+
+            if (breakerKey != null && (_breaker?.IsOpen(breakerKey) ?? false))
+                throw new CopilotUnavailableException(
+                    "The AI provider has failed repeatedly. Wait a moment before trying again.");
 
             var maxAttempts = Math.Max(1, _options.MaxAttempts);
             for (var attempt = 1; ; attempt++)
@@ -68,6 +78,7 @@ namespace RelationshipIntelligence.AI
                     var responses = await chat
                         .GetChatMessageContentsAsync(history, settings, kernel, attemptCts.Token)
                         .ConfigureAwait(false);
+                    _breaker?.RecordSuccess(breakerKey!);
                     return (responses.FirstOrDefault()?.Content ?? string.Empty).Trim();
                 }
                 catch (Exception ex) when (
@@ -75,6 +86,7 @@ namespace RelationshipIntelligence.AI
                     && (canRetry?.Invoke() ?? true)
                     && IsTransient(ex, cancellationToken))
                 {
+                    _breaker?.RecordFailure(breakerKey!);
                     var delay = Backoff(attempt);
                     _logger.LogWarning(
                         ex,
@@ -83,6 +95,16 @@ namespace RelationshipIntelligence.AI
                         maxAttempts,
                         delay.TotalMilliseconds);
                     await _options.Delay(delay, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    // A transient failure is the provider's fault; a permanent
+                    // one proves it is alive, so the circuit must not stay open.
+                    if (IsTransient(ex, cancellationToken))
+                        _breaker?.RecordFailure(breakerKey!);
+                    else
+                        _breaker?.RecordSuccess(breakerKey!);
+                    throw;
                 }
             }
         }

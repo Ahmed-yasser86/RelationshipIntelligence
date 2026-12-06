@@ -31,7 +31,7 @@ namespace ContactsManager.API.Controllers
 
             try
             {
-                return Ok(await _agent.ChatAsync(request));
+                return Ok(await _agent.ChatAsync(request, HttpContext.RequestAborted));
             }
             catch (ArgumentException ex)
             {
@@ -140,7 +140,7 @@ namespace ContactsManager.API.Controllers
 
             try
             {
-                return Ok(await _copilot.ParseOutreachIntentAsync(request.Text));
+                return Ok(await _copilot.ParseOutreachIntentAsync(request.Text, null, HttpContext.RequestAborted));
             }
             catch (CopilotNotConfiguredException ex)
             {

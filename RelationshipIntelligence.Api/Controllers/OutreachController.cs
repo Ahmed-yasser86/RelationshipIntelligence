@@ -76,7 +76,7 @@ namespace ContactsManager.API.Controllers
 
             try
             {
-                var intent = await _copilot.ParseOutreachIntentAsync(request.Text);
+                var intent = await _copilot.ParseOutreachIntentAsync(request.Text, null, HttpContext.RequestAborted);
                 if (intent.NeedsClarification)
                     return BadRequest(intent.ClarificationPrompt ?? "The request needs clarification.");
                 return Ok(await _outreach.BuildFromIntentAsync(intent));

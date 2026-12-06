@@ -82,25 +82,30 @@ namespace RelationshipIntelligence.AI
             using (document)
             {
                 var root = document.RootElement;
-                return call.FunctionName switch
+                // Semantic Kernel reports function names without the "Async"
+                // suffix, so match on the normalized name.
+                var function = call.FunctionName.EndsWith("Async", StringComparison.Ordinal)
+                    ? call.FunctionName[..^5]
+                    : call.FunctionName;
+                return function switch
                 {
-                    "ListOrganizationsAsync" => FromOrganizations(root),
-                    "QueryContactsAsync" or "SearchPeopleAsync" or "SearchRelationshipsAsync"
-                        or "ListOrganizationMembersAsync" => FromPersonList(root, "members"),
-                    "GetAttentionItemsAsync" or "FindRelationshipsOutsideCadenceAsync"
-                        or "FindRecentRelationshipChangesAsync" => FromPersonList(root, null),
-                    "GetUpcomingEventsAsync" or "ListEventsAsync"
-                        or "FindUpcomingImportantEventsAsync" => FromEvents(root),
-                    "ListMeetingsAsync" or "GetMeetingHistoryAsync" or "GetMeetingAsync" => FromMeetings(root),
-                    "ListInteractionsAsync" or "GetInteractionHistoryAsync" => FromInteractions(root),
-                    "ListMemoriesAsync" or "GetRelationshipContextAsync" or "GetRelationshipGoalsAsync"
-                        or "GetCommitmentsAsync" or "FindPendingFollowUpsAsync" => FromMemories(root),
-                    "GetPendingReviewAsync" => FromPendingReview(root),
-                    "ListOutreachBatchesAsync" => FromOutreachBatches(root),
-                    "GetDigestAsync" => FromDigest(root),
-                    "GetPersonAsync" => FromPerson(root),
-                    "GetRelationshipStateAsync" or "ExplainAttentionSignalAsync"
-                        or "GetRelationshipChangesAsync" => FromPersonState(root),
+                    "ListOrganizations" => FromOrganizations(root),
+                    "QueryContacts" or "SearchPeople" or "SearchRelationships"
+                        or "ListOrganizationMembers" => FromPersonList(root, "members"),
+                    "GetAttentionItems" or "FindRelationshipsOutsideCadence"
+                        or "FindRecentRelationshipChanges" => FromPersonList(root, null),
+                    "GetUpcomingEvents" or "ListEvents"
+                        or "FindUpcomingImportantEvents" => FromEvents(root),
+                    "ListMeetings" or "GetMeetingHistory" or "GetMeeting" => FromMeetings(root),
+                    "ListInteractions" or "GetInteractionHistory" => FromInteractions(root),
+                    "ListMemories" or "GetRelationshipContext" or "GetRelationshipGoals"
+                        or "GetCommitments" or "FindPendingFollowUps" => FromMemories(root),
+                    "GetPendingReview" => FromPendingReview(root),
+                    "ListOutreachBatches" => FromOutreachBatches(root),
+                    "GetDigest" => FromDigest(root),
+                    "GetPerson" => FromPerson(root),
+                    "GetRelationshipState" or "ExplainAttentionSignal"
+                        or "GetRelationshipChanges" => FromPersonState(root),
                     _ => FromGeneric(root)
                 };
             }

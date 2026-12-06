@@ -1,6 +1,7 @@
 using ServiceContracts.DTOs.CopilotDTOs;
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace ServiceContracts
@@ -15,7 +16,7 @@ namespace ServiceContracts
 
         Task<PlanSuggestionDto> SuggestPlanAsync(Guid personId, Guid? intentEntryId);
 
-        Task<BatchIntentDto> ParseOutreachIntentAsync(string text, IReadOnlyList<string>? batchMembers = null);
+        Task<BatchIntentDto> ParseOutreachIntentAsync(string text, IReadOnlyList<string>? batchMembers = null, CancellationToken cancellationToken = default);
 
         Task<DraftCommunicationResult> DraftCommunicationAsync(DraftCommunicationRequest request);
     }

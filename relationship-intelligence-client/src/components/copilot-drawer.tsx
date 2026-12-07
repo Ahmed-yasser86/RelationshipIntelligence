@@ -220,8 +220,10 @@ export function CopilotDrawer() {
         if (action.payload) navigate(`/outreach/${action.payload}`);
         break;
       case "log":
+        if (action.payload) navigate(`/people/${action.payload}?log=1`);
+        break;
       case "explain":
-        if (action.payload) navigate(`/people/${action.payload}`);
+        if (action.payload) navigate(`/people/${action.payload}?explain=1`);
         break;
       case "prepare-meeting":
         navigate("/meetings");

@@ -25,6 +25,7 @@ namespace RelationshipIntelligence.AI
         private readonly INetworkAnalysisService _network;
         private readonly IPersonSearcherService _searcher;
         private readonly IPersonGetterService _persons;
+        private readonly ChatCallExecutor _chatCalls;
         private readonly ILogger<CopilotService> _logger;
 
         public CopilotService(
@@ -36,6 +37,7 @@ namespace RelationshipIntelligence.AI
             INetworkAnalysisService network,
             IPersonSearcherService searcher,
             IPersonGetterService persons,
+            ChatCallExecutor chatCalls,
             ILogger<CopilotService> logger)
         {
             _kernels = kernels;
@@ -46,6 +48,7 @@ namespace RelationshipIntelligence.AI
             _network = network;
             _searcher = searcher;
             _persons = persons;
+            _chatCalls = chatCalls;
             _logger = logger;
         }
 
@@ -53,6 +56,7 @@ namespace RelationshipIntelligence.AI
         {
             var plugin = new RelationshipPlugin(_scoring, _interactions, _memory, _events, _network, _searcher);
             var kernel = await _kernels.CreateAsync(plugin);
+            kernel.FunctionInvocationFilters.Add(new ToolResultBudgetFilter());
             return (kernel, kernel.GetRequiredService<IChatCompletionService>());
         }
 
@@ -66,25 +70,25 @@ namespace RelationshipIntelligence.AI
         private async Task<string> ChatAsync(string userContent, List<ChatTurnDto>? history)
         {
             var (kernel, chat) = await KernelWithToolsAsync();
-            var chatHistory = new ChatHistory(CopilotPrompts.System);
-            if (history != null)
+            var chatHistory = new ChatHistory(PromptRegistry.Get(PromptRegistry.CopilotSystem).Text);
+            foreach (var turn in AgentHistorySanitizer.Sanitize(history))
             {
-                foreach (var turn in history.TakeLast(8))
-                {
-                    if (string.Equals(turn.Role, "assistant", StringComparison.OrdinalIgnoreCase))
-                        chatHistory.AddAssistantMessage(turn.Text);
-                    else
-                        chatHistory.AddUserMessage(turn.Text);
-                }
+                if (string.Equals(turn.Role, "assistant", StringComparison.OrdinalIgnoreCase))
+                    chatHistory.AddAssistantMessage(turn.Text);
+                else
+                    chatHistory.AddUserMessage(turn.Text);
             }
             chatHistory.AddUserMessage(userContent);
 
             try
             {
-                var result = await chat.GetChatMessageContentAsync(chatHistory, Settings(), kernel);
-                return (result.Content ?? string.Empty).Trim();
+                return await _chatCalls.CompleteAsync(chat, chatHistory, Settings(), kernel);
             }
             catch (CopilotNotConfiguredException)
+            {
+                throw;
+            }
+            catch (OperationCanceledException)
             {
                 throw;
             }
@@ -109,7 +113,8 @@ namespace RelationshipIntelligence.AI
 
             var sb = new StringBuilder();
             sb.AppendLine($"PERSON: {person.Name} (id {personId}).");
-            if (!string.IsNullOrWhiteSpace(person.Origin)) sb.AppendLine($"HOW MET: {person.Origin}");
+            if (!string.IsNullOrWhiteSpace(person.Origin))
+                sb.AppendLine(PromptContext.Block("how_met", person.Origin, 400));
             if (state != null)
                 sb.AppendLine($"DERIVED STATE: band {state.Band}, urgency {Math.Round(state.UrgencyScore)}/100, " +
                     $"cadence ~{(state.CadenceReferenceDays == null ? "unknown" : Math.Round(state.CadenceReferenceDays.Value) + "d")}, " +
@@ -119,17 +124,26 @@ namespace RelationshipIntelligence.AI
                 sb.AppendLine("DERIVED STATE: none — unscored, no rhythm measured.");
             sb.AppendLine("OBSERVED INTERACTIONS (newest last):");
             foreach (var i in interactions.OrderBy(i => i.TimeOfInteraction).TakeLast(15))
-                sb.AppendLine($"- {i.TimeOfInteraction:yyyy-MM-dd} [{i.InteractionType}] {i.InteractionTitle}" +
-                    (string.IsNullOrWhiteSpace(i.InteractionDescription) ? "" : $" — {i.InteractionDescription}"));
+                sb.AppendLine(PromptContext.Block(
+                    "observed_interaction",
+                    $"{i.TimeOfInteraction:yyyy-MM-dd} [{i.InteractionType}] {i.InteractionTitle}" +
+                    (string.IsNullOrWhiteSpace(i.InteractionDescription) ? "" : $" — {i.InteractionDescription}"),
+                    400));
             if (interactions.Count == 0) sb.AppendLine("- none recorded.");
             sb.AppendLine("USER MEMORY (canonical truth, with provenance):");
             foreach (var m in memory.Where(m => m.Status == 0))
-                sb.AppendLine($"- [{m.Kind}/{m.Provenance}] {m.Title}" +
-                    (string.IsNullOrWhiteSpace(m.Detail) ? "" : $" — {m.Detail}"));
+                sb.AppendLine(PromptContext.Block(
+                    "user_memory",
+                    $"[{m.Kind}/{m.Provenance}] {m.Title}" +
+                    (string.IsNullOrWhiteSpace(m.Detail) ? "" : $" — {m.Detail}"),
+                    600));
             if (!memory.Any(m => m.Status == 0)) sb.AppendLine("- none recorded.");
             sb.AppendLine("RECORDED EVENTS:");
             foreach (var e in events)
-                sb.AppendLine($"- [{e.Type}] {e.Title} on {e.OccursOn:yyyy-MM-dd} (yearly: {e.RepeatsYearly}, importance {e.Importance})");
+                sb.AppendLine(PromptContext.Block(
+                    "recorded_event",
+                    $"[{e.Type}] {e.Title} on {e.OccursOn:yyyy-MM-dd} (yearly: {e.RepeatsYearly}, importance {e.Importance})",
+                    300));
             if (events.Count == 0) sb.AppendLine("- none recorded.");
             return sb.ToString();
         }
@@ -401,7 +415,7 @@ namespace RelationshipIntelligence.AI
             };
         }
 
-        public async Task<BatchIntentDto> ParseOutreachIntentAsync(string text)
+        public async Task<BatchIntentDto> ParseOutreachIntentAsync(string text, IReadOnlyList<string>? batchMembers = null, CancellationToken cancellationToken = default)
         {
             if (string.IsNullOrWhiteSpace(text))
                 return new BatchIntentDto
@@ -413,18 +427,25 @@ namespace RelationshipIntelligence.AI
             try
             {
                 var (kernel, chat) = await KernelWithToolsAsync();
-                var history = new ChatHistory(CopilotPrompts.OutreachIntentParser);
+                var history = new ChatHistory(PromptRegistry.Get(PromptRegistry.OutreachIntent).Text);
+                if (batchMembers is { Count: > 0 })
+                    history.AddUserMessage(
+                        "Existing outreach batch members: " + string.Join(", ", batchMembers.Take(30)) + ".");
                 history.AddUserMessage(text.Trim());
-                var result = await chat.GetChatMessageContentAsync(history, new OpenAIPromptExecutionSettings
+                var content = await _chatCalls.CompleteAsync(chat, history, new OpenAIPromptExecutionSettings
                 {
                     Temperature = 0,
                     MaxTokens = 400
-                }, kernel);
-                var json = ExtractJson((result.Content ?? string.Empty).Trim());
+                }, kernel, cancellationToken: cancellationToken);
+                var json = ExtractJson(content.Trim());
                 var parsed = JsonSerializer.Deserialize<BatchIntentDto>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
                 return ValidateIntent(parsed!, text);
             }
             catch (CopilotNotConfiguredException)
+            {
+                throw;
+            }
+            catch (OperationCanceledException)
             {
                 throw;
             }
@@ -446,7 +467,9 @@ namespace RelationshipIntelligence.AI
                 .Where(s => BatchIntentDto.KnownSignals.Contains(s))
                 .Distinct()
                 .ToList();
-            if (signals.Count == 0)
+            var keep = SanitizeNames(candidate?.KeepPersonNames);
+            var remove = SanitizeNames(candidate?.RemovePersonNames);
+            if (signals.Count == 0 && keep.Count == 0 && remove.Count == 0)
                 return new BatchIntentDto
                 {
                     NeedsClarification = true,
@@ -464,12 +487,27 @@ namespace RelationshipIntelligence.AI
             return new BatchIntentDto
             {
                 SignalFilters = signals,
+                KeepPersonNames = keep,
+                RemovePersonNames = remove,
                 CompanyName = company,
                 Channel = channel,
                 IntentText = string.IsNullOrWhiteSpace(candidate.IntentText) ? originalText.Trim() : candidate.IntentText.Trim(),
                 TimeWindowDays = Math.Clamp(candidate.TimeWindowDays <= 0 ? 7 : candidate.TimeWindowDays, 1, 60)
             };
         }
+
+        /// <summary>
+        /// Names are hints for the deterministic batch matcher, never ids:
+        /// trimmed, bounded, and de-duplicated so a model cannot bloat a request.
+        /// </summary>
+        private static List<string> SanitizeNames(IEnumerable<string>? names) =>
+            (names ?? Enumerable.Empty<string>())
+                .Where(n => !string.IsNullOrWhiteSpace(n))
+                .Select(n => n.Trim())
+                .Where(n => n.Length <= 100)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(10)
+                .ToList();
 
         public async Task<DraftCommunicationResult> DraftCommunicationAsync(DraftCommunicationRequest request)
         {
@@ -538,14 +576,17 @@ namespace RelationshipIntelligence.AI
                 var (kernel, chat) = await KernelWithToolsAsync();
                 var history = new ChatHistory(CopilotPrompts.System);
                 history.AddUserMessage(context + "\n" + brief);
-                var result = await chat.GetChatMessageContentAsync(history, new OpenAIPromptExecutionSettings
+                content = await _chatCalls.CompleteAsync(chat, history, new OpenAIPromptExecutionSettings
                 {
                     Temperature = 0.4,
                     MaxTokens = 1200
                 }, kernel);
-                content = (result.Content ?? string.Empty).Trim();
             }
             catch (CopilotNotConfiguredException)
+            {
+                throw;
+            }
+            catch (OperationCanceledException)
             {
                 throw;
             }

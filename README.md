@@ -3,7 +3,7 @@
 > Every contact list stores people. None of them watch how relationships
 > move over time and tap you on the shoulder before drift becomes loss.
 
-![Tests](https://img.shields.io/badge/tests-296_passing-green)
+![Tests](https://img.shields.io/badge/tests-542_passing-green)
 ![Backend](https://img.shields.io/badge/backend-NET_9-blue)
 ![Frontend](https://img.shields.io/badge/frontend-React_TS-blue)
 ![Database](https://img.shields.io/badge/database-SQL_Server-blue)
@@ -148,21 +148,24 @@ behind `ServiceContracts` + `RepositryContracts` interfaces), `DTOs`
 (wire shapes per area).
 
 **AI** (`RelationshipIntelligence.AI`, references Core only) —
-`CopilotAgent` (classify → route → tool-call loop),
-`RelationshipQueryPlugin` (~40 read tools: contacts, interactions,
-orgs, events, meetings, outreach, memories, queue, digest, reminders,
-preferences), `PlanningPlugin` (briefs, batches, drafts, plans),
-`ActionPlugin` (confirmation-gated writes), `CopilotService` (legacy
-single-shot Q&A kept for briefing/plan/draft helpers),
-`IngestionExtractor` + `MeetingExtractor` (LLM → strict contract),
-`KernelFactory`, `AgentSessionStore`, `PersonNameExtractor`
+`CopilotAgent` (classify → route → tool-call loop) with
+`CopilotRouter`, `CopilotPersonResolver`, `CopilotConversationalFlow`,
+and `CopilotOutreachFlow`; 12 read-capability classes (37 tools:
+contacts, interactions, orgs, events, meetings, outreach, memories,
+queue, digest, reminders, preferences, network), `PlanningPlugin`
+(6: briefs, batches, drafts, plans), `ActionPlugin` (13
+confirmation-gated writes), `CopilotService` (legacy single-shot Q&A
+kept for briefing/plan/draft helpers), `IngestionExtractor` +
+`MeetingExtractor` (LLM → strict contract), `KernelFactory`,
+`AgentSessionStore` (expiring, owner-scoped), `PromptRegistry`,
+`ChatCallExecutor` + `ProviderCircuitBreaker`, `PersonNameExtractor`
 (typo-tolerant similarity), `PreferenceScheduleParser` (natural
 language → supported days).
 
 **Infrastructure** (`RelationshipIntelligence.Infrastructure`) — EF
 Core `AppDBContext` (31 `DbSet`s, per-user global query filters on
 every user table), one repository class per contract (`Repositries/`),
-30 migrations. SQL Server (`Contect_Manager`); seeds (1 user, 10
+28 migrations. SQL Server (`Contect_Manager`); seeds (1 user, 10
 persons + lookups, 11-contact demo workspace).
 
 **Api** (`RelationshipIntelligence.Api`, the composition root) — 10
@@ -172,21 +175,21 @@ base with global auth filter), JWT Bearer (lowercase `jwt:` keys),
 person/meeting ownership filters, CORS, `RelationshipMaintenanceJob`
 (nightly recompute). All DI wiring lives in `Program.cs`.
 
-**Client** (`relationship-intelligence-client/src`) — `pages/` (16:
+**Client** (`relationship-intelligence-client/src`) — `pages/` (17:
 Overview, Queue, Found, People, PersonNew/Detail/Edit, Organizations,
-Meetings/Detail, Outreach/Detail, Network, Digest, Login, Register),
-`components/` (attention-row, explain-drawer, briefing-block,
+Meetings/Detail, Outreach/Detail, Network, Digest, Login, Register,
+DemoLogin), `components/` (attention-row, explain-drawer, briefing-block,
 preference-card, ingest-dialog, copilot-drawer, …), `lib/` (`api.ts`
 token `ri.token` + 401 handling, `auth.tsx`, `copilot.tsx`,
 `ingestion.ts`, `format.ts` canonical silence mirror, `types.ts`
 camelCase wire shapes). React 19 + TypeScript + Vite + Tailwind;
 `VITE_API_URL` defaults to `http://localhost:5156`.
 
-**Tests** (296 total: 272 + 24) — `RelationshipIntelligence.Tests`
-(27 files) and `RelationshipIntelligence.ControllerTests` (4 files),
+**Tests** (542 total: 516 + 26) — `RelationshipIntelligence.Tests`
+(53 files) and `RelationshipIntelligence.ControllerTests` (5 files),
 one class per area: scoring math, preferences/reminders, ingestion,
-meetings, outreach, digest, network, search, Copilot plugins,
-ownership isolation, architecture boundaries.
+meetings, outreach, digest, network, search, Copilot plugins and
+golden conversations, ownership isolation, architecture boundaries.
 
 Boundaries enforced by project references plus `ArchitectureTests`.
 Design: Repository + Unit of Work for data, Plugin/Tool + Agent loop
@@ -198,9 +201,11 @@ account + pattern inventory: [architecture](docs/architecture.md) ·
 ## Copilot
 
 Classify → route → tool-call loop over owner-scoped services; read
-tools answer, confirmation-gated writes propose first; per-user
-Gemini/OpenAI-compatible provider, secrets server-side. Technical and
-business account: [copilot](docs/copilot.md).
+tools answer, confirmation-gated writes propose first, and every answer
+cites the exact tool calls behind it. Per-user Gemini/OpenAI-compatible
+provider with a circuit breaker and optional fallback model, secrets
+server-side; sessions are owner-scoped, expiring, and locked per
+conversation. Technical and business account: [copilot](docs/copilot.md).
 
 ## Run (local dev, no Docker)
 
@@ -242,7 +247,7 @@ The historical snapshot is the genuine SonarCloud analysis of project `ai-Contac
 | [Copilot](docs/copilot.md) | Agent tech + business value | Owners, devs |
 | [Data](docs/data.md) | Tables, isolation, seeds | Devs |
 | [API](docs/api.md) | Endpoint reference | Devs |
-| [Testing](docs/testing.md) | 296 tests: invariants per area | Devs |
+| [Testing](docs/testing.md) | 542 tests: invariants per area | Devs |
 | [Reproducibility](docs/reproducibility.md) | Rebuild the system state | Researchers, devs |
 | [HR guide](docs/for-hr-recruiters.md) | Pipelines, outreach at scale | HR/recruiters |
 | [Research guide](docs/for-researchers.md) | Citable constructs, limits | Researchers |

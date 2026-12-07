@@ -58,3 +58,6 @@ appsettings.*.local.json
 /proplems v3.md
 /copiliot pro plan.md
 .playwright-mcp/
+
+# Runtime-generated DataProtection key ring (tests/dev)
+RelationshipIntelligence.Api/DataProtection-Keys/

@@ -15,7 +15,7 @@ namespace CRUDTests
     /// authenticated user's scope. Owner-scoped services return null/empty for
     /// foreign ids; tools must surface that as "not observed", never as data.
     /// </summary>
-    public class RelationshipQueryPluginTests
+    public class RelationshipToolsTests
     {
         private readonly Mock<IRelationshipScoringService> _scoringMock = new();
 
@@ -24,17 +24,10 @@ namespace CRUDTests
         private readonly Mock<IRelationshipMemoryService> _memoryMock = new();
         private readonly Mock<IPersonGetterService> _personsMock = new();
 
-        private RelationshipQueryPlugin Plugin() => new(
-            _scoringMock.Object,
-            Mock.Of<IInteractionService>(),
-            _memoryMock.Object,
-            Mock.Of<IEventService>(),
-            Mock.Of<INetworkAnalysisService>(),
-            Mock.Of<IPersonSearcherService>(),
-            _personsMock.Object,
-            _meetingsMock.Object,
-            _digestMock.Object,
-            Mock.Of<IRelationshipPreferenceService>());
+        private ScoringTools Scoring() => new(_scoringMock.Object);
+
+        private PeopleTools People(IPersonSearcherService searcher) =>
+            new(Mock.Of<IPersonGetterService>(), searcher, _scoringMock.Object);
 
         [Fact]
         public async Task ExplainAttentionSignal_UnknownId_RevealsNothing()
@@ -42,7 +35,7 @@ namespace CRUDTests
             _scoringMock.Setup(s => s.GetQueueAsync(It.IsAny<int>()))
                 .ReturnsAsync(new List<RelationshipHealthResponse>());
 
-            var result = await Plugin().ExplainAttentionSignalAsync(Guid.NewGuid().ToString());
+            var result = await Scoring().ExplainAttentionSignalAsync(Guid.NewGuid().ToString());
 
             result.Should().Contain("Not currently in the attention queue");
             result.Should().NotContain("urgency");
@@ -54,7 +47,7 @@ namespace CRUDTests
             _scoringMock.Setup(s => s.GetQueueAsync(It.IsAny<int>()))
                 .ReturnsAsync(new List<RelationshipHealthResponse>());
 
-            var result = await Plugin().GetCadenceAnalysisAsync(Guid.NewGuid().ToString());
+            var result = await Scoring().GetCadenceAnalysisAsync(Guid.NewGuid().ToString());
 
             result.Should().Contain("No scored state");
         }
@@ -75,17 +68,7 @@ namespace CRUDTests
                     },
                     TotalCount = 1
                 });
-            var plugin = new RelationshipQueryPlugin(
-                _scoringMock.Object,
-                Mock.Of<IInteractionService>(),
-                Mock.Of<IRelationshipMemoryService>(),
-                Mock.Of<IEventService>(),
-                Mock.Of<INetworkAnalysisService>(),
-                searcherMock.Object,
-                Mock.Of<IPersonGetterService>(),
-                Mock.Of<IMeetingService>(),
-                Mock.Of<IDigestService>(),
-                Mock.Of<IRelationshipPreferenceService>());
+            var plugin = People(searcherMock.Object);
 
             var raw = await plugin.SearchPeopleAsync("Mohamed");
 
@@ -113,17 +96,7 @@ namespace CRUDTests
                     },
                     TotalCount = 16
                 });
-            var plugin = new RelationshipQueryPlugin(
-                _scoringMock.Object,
-                Mock.Of<IInteractionService>(),
-                Mock.Of<IRelationshipMemoryService>(),
-                Mock.Of<IEventService>(),
-                Mock.Of<INetworkAnalysisService>(),
-                searcherMock.Object,
-                Mock.Of<IPersonGetterService>(),
-                Mock.Of<IMeetingService>(),
-                Mock.Of<IDigestService>(),
-                Mock.Of<IRelationshipPreferenceService>());
+            var plugin = People(searcherMock.Object);
 
             var raw = await plugin.ListOrganizationMembersAsync("Proceedit");
 
@@ -144,17 +117,7 @@ namespace CRUDTests
                     Items = new List<ContactsManger.Core.DTOs.PersonDTOs.PersonViewDTO>(),
                     TotalCount = 0
                 });
-            var plugin = new RelationshipQueryPlugin(
-                _scoringMock.Object,
-                Mock.Of<IInteractionService>(),
-                Mock.Of<IRelationshipMemoryService>(),
-                Mock.Of<IEventService>(),
-                Mock.Of<INetworkAnalysisService>(),
-                searcherMock.Object,
-                Mock.Of<IPersonGetterService>(),
-                Mock.Of<IMeetingService>(),
-                Mock.Of<IDigestService>(),
-                Mock.Of<IRelationshipPreferenceService>());
+            var plugin = People(searcherMock.Object);
 
             var raw = await plugin.ListOrganizationMembersAsync("Nonexistent Corp");
 
@@ -178,17 +141,7 @@ namespace CRUDTests
                 });
             _scoringMock.Setup(s => s.GetQueueAsync(It.IsAny<int>()))
                 .ReturnsAsync(new List<RelationshipHealthResponse>());
-            var plugin = new RelationshipQueryPlugin(
-                _scoringMock.Object,
-                Mock.Of<IInteractionService>(),
-                Mock.Of<IRelationshipMemoryService>(),
-                Mock.Of<IEventService>(),
-                Mock.Of<INetworkAnalysisService>(),
-                searcherMock.Object,
-                Mock.Of<IPersonGetterService>(),
-                Mock.Of<IMeetingService>(),
-                Mock.Of<IDigestService>(),
-                Mock.Of<IRelationshipPreferenceService>());
+            var plugin = People(searcherMock.Object);
 
             await plugin.QueryContactsAsync(
                 name: "Sara", email: "", phone: "", organization: "Proceedit",
@@ -213,17 +166,7 @@ namespace CRUDTests
                     new() { InteractionId = Guid.NewGuid(), PersonId = personId, InteractionType = ContactsManger.Core.Domain.Entities.EEnums.EnInteractionType.Call, InteractionTitle = "Old call", TimeOfInteraction = new DateTime(2026, 9, 1, 0, 0, 0, DateTimeKind.Utc) },
                     new() { InteractionId = Guid.NewGuid(), PersonId = personId, InteractionType = ContactsManger.Core.Domain.Entities.EEnums.EnInteractionType.Email, InteractionTitle = "Recent mail", TimeOfInteraction = new DateTime(2026, 9, 12, 0, 0, 0, DateTimeKind.Utc) },
                 });
-            var plugin = new RelationshipQueryPlugin(
-                _scoringMock.Object,
-                interactionsMock.Object,
-                Mock.Of<IRelationshipMemoryService>(),
-                Mock.Of<IEventService>(),
-                Mock.Of<INetworkAnalysisService>(),
-                Mock.Of<IPersonSearcherService>(),
-                Mock.Of<IPersonGetterService>(),
-                Mock.Of<IMeetingService>(),
-                Mock.Of<IDigestService>(),
-                Mock.Of<IRelationshipPreferenceService>());
+            var plugin = new InteractionTools(interactionsMock.Object);
 
             var raw = await plugin.ListInteractionsAsync(personId.ToString(), "Email", "2026-09-07");
 
@@ -241,18 +184,7 @@ namespace CRUDTests
                 {
                     new() { CircleId = Guid.NewGuid(), Name = "Proceedit", MemberCount = 15 }
                 });
-            var plugin = new RelationshipQueryPlugin(
-                _scoringMock.Object,
-                Mock.Of<IInteractionService>(),
-                Mock.Of<IRelationshipMemoryService>(),
-                Mock.Of<IEventService>(),
-                Mock.Of<INetworkAnalysisService>(),
-                Mock.Of<IPersonSearcherService>(),
-                Mock.Of<IPersonGetterService>(),
-                Mock.Of<IMeetingService>(),
-                Mock.Of<IDigestService>(),
-                Mock.Of<IRelationshipPreferenceService>(),
-                orgsMock.Object);
+            var plugin = new OrganizationTools(orgsMock.Object);
 
             var raw = await plugin.ListOrganizationsAsync();
 
@@ -270,17 +202,7 @@ namespace CRUDTests
                     new() { EventId = Guid.NewGuid(), PersonId = personId, Title = "Trivia", Importance = 1, OccursOn = new DateOnly(2026, 9, 20) },
                     new() { EventId = Guid.NewGuid(), PersonId = personId, Title = "Proposal", Importance = 3, OccursOn = new DateOnly(2026, 9, 16) },
                 });
-            var plugin = new RelationshipQueryPlugin(
-                _scoringMock.Object,
-                Mock.Of<IInteractionService>(),
-                Mock.Of<IRelationshipMemoryService>(),
-                eventsMock.Object,
-                Mock.Of<INetworkAnalysisService>(),
-                Mock.Of<IPersonSearcherService>(),
-                Mock.Of<IPersonGetterService>(),
-                Mock.Of<IMeetingService>(),
-                Mock.Of<IDigestService>(),
-                Mock.Of<IRelationshipPreferenceService>());
+            var plugin = new EventTools(eventsMock.Object, _scoringMock.Object);
 
             var raw = await plugin.ListEventsAsync(personId.ToString(), 30, 3);
 
@@ -298,17 +220,7 @@ namespace CRUDTests
                     new() { MeetingId = Guid.NewGuid(), Title = "Old draft", Status = Entities.MeetingStatus.Draft, OccurredAtUtc = new DateTime(2026, 8, 1, 0, 0, 0, DateTimeKind.Utc) },
                     new() { MeetingId = Guid.NewGuid(), Title = "Recent confirmed", Status = Entities.MeetingStatus.Confirmed, OccurredAtUtc = new DateTime(2026, 9, 12, 0, 0, 0, DateTimeKind.Utc) },
                 });
-            var plugin = new RelationshipQueryPlugin(
-                _scoringMock.Object,
-                Mock.Of<IInteractionService>(),
-                Mock.Of<IRelationshipMemoryService>(),
-                Mock.Of<IEventService>(),
-                Mock.Of<INetworkAnalysisService>(),
-                Mock.Of<IPersonSearcherService>(),
-                Mock.Of<IPersonGetterService>(),
-                meetingsMock.Object,
-                Mock.Of<IDigestService>(),
-                Mock.Of<IRelationshipPreferenceService>());
+            var plugin = new MeetingTools(meetingsMock.Object);
 
             var raw = await plugin.ListMeetingsAsync("", "Confirmed", "2026-09-01");
 
@@ -327,17 +239,7 @@ namespace CRUDTests
                     new() { MemoryEntryId = Guid.NewGuid(), PersonId = personId, Kind = Entities.RelationshipMemoryKind.Commitment, Title = "Send notes", Status = Entities.MemoryEntryStatus.Active },
                     new() { MemoryEntryId = Guid.NewGuid(), PersonId = personId, Kind = Entities.RelationshipMemoryKind.Fact, Title = "Likes tea", Status = Entities.MemoryEntryStatus.Active },
                 });
-            var plugin = new RelationshipQueryPlugin(
-                _scoringMock.Object,
-                Mock.Of<IInteractionService>(),
-                memoryMock.Object,
-                Mock.Of<IEventService>(),
-                Mock.Of<INetworkAnalysisService>(),
-                Mock.Of<IPersonSearcherService>(),
-                Mock.Of<IPersonGetterService>(),
-                Mock.Of<IMeetingService>(),
-                Mock.Of<IDigestService>(),
-                Mock.Of<IRelationshipPreferenceService>());
+            var plugin = new MemoryTools(memoryMock.Object, Mock.Of<IPersonGetterService>());
 
             var raw = await plugin.ListMemoriesAsync(personId.ToString(), "Commitment");
 
@@ -382,7 +284,7 @@ namespace CRUDTests
         [Fact]
         public async Task MalformedId_ReturnsErrorWithoutThrowing()
         {
-            var result = await Plugin().ExplainAttentionSignalAsync("not-a-guid");
+            var result = await Scoring().ExplainAttentionSignalAsync("not-a-guid");
 
             result.Should().Contain("Invalid person id");
         }
@@ -410,7 +312,7 @@ namespace CRUDTests
                     }
                 });
 
-            var result = await Plugin().GetDigestAsync();
+            var result = await new DigestTools(_digestMock.Object).GetDigestAsync();
 
             result.Should().Contain("Salma El-Sayed");
             result.Should().Contain("Ask how the crit notes progressed.");
@@ -432,7 +334,7 @@ namespace CRUDTests
                 });
             _meetingsMock.Setup(m => m.ListAsync()).ReturnsAsync(new List<ServiceContracts.DTOs.MeetingDTOs.MeetingResponse>());
 
-            var result = await Plugin().GetPendingReviewAsync();
+            var result = await new ReviewTools(_personsMock.Object, _memoryMock.Object, _meetingsMock.Object).GetPendingReviewAsync();
 
             result.Should().Contain("Suggested topic");
             result.Should().NotContain("Confirmed fact");

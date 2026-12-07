@@ -65,11 +65,11 @@ namespace RelationshipIntelligence.AI
 
             var source = new StringBuilder();
             if (input.KnownPeople.Count > 0)
-                source.AppendLine("KNOWN CONTACTS: " + string.Join("; ", input.KnownPeople
+                source.AppendLine(PromptContext.BlockLines("known_contacts", input.KnownPeople
                     .Select(p => $"{p.Name} (id {p.PersonId})" +
                         (string.IsNullOrWhiteSpace(p.Organization) ? "" : $", {p.Organization}") +
                         (string.IsNullOrWhiteSpace(p.Role) ? "" : $", {p.Role}"))));
-            source.AppendLine("RAW TEXT: " + Truncate(input.RawText.Trim(), 40000));
+            source.AppendLine(PromptContext.Block("raw_ingestion_text", input.RawText.Trim(), 40000));
 
             var history = new ChatHistory(ExtractionPrompt);
             history.AddUserMessage(source.ToString());

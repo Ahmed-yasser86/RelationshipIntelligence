@@ -1,0 +1,7 @@
+{
+  "rewrites": [
+    { "source": "/api/:path*", "destination": "http://relationship-intel-api.runasp.net/api/:path*" },
+    { "source": "/health", "destination": "http://relationship-intel-api.runasp.net/health" },
+    { "source": "/(.*)", "destination": "/index.html" }
+  ]
+}

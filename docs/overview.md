@@ -69,8 +69,9 @@ Working system on real data: deterministic scoring over logged history,
 weekly digest with signed action links, outreach batches with grounded
 drafts, meeting transcription-to-evidence pipeline, AI-assisted ingestion
 with a review queue, per-person preferences and reminders, and an
-agentic Copilot over ~40 tools. Backend suite (272 tests) plus 24
-controller tests green; frontend type-checked and built. See
+agentic Copilot over 37 read tools across 12 capability classes plus
+planning helpers and confirmation-gated writes. Backend suite (516 tests)
+plus 26 controller tests green; frontend type-checked and built. See
 [testing](testing.md).
 
 ## Where to go next

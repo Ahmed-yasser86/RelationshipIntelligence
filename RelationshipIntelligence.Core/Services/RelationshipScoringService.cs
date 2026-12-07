@@ -194,7 +194,7 @@ namespace Servicess
                 TakenAtUtc = now,
                 TieStrength = state.TieStrength,
                 UrgencyScore = state.UrgencyScore,
-                    Band = CapBandForEvidence(TieDecayModel.BandFor(state.UrgencyScore), state.EvidenceStatus).ToString()
+                Band = CapBandForEvidence(TieDecayModel.BandFor(state.UrgencyScore), state.EvidenceStatus).ToString()
             });
         }
 

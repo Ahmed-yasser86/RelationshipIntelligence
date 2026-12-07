@@ -235,6 +235,49 @@ namespace CRUDTests
         }
 
         [Fact]
+        public void Build_FollowUps_ShowWhoseCommitmentEachItemIs()
+        {
+            var salma = Guid.NewGuid();
+            var result = new[]
+            {
+                new
+                {
+                    personName = "Salma El-Sayed",
+                    personId = salma,
+                    title = "Send crit notes on checkout flow",
+                    detail = "Promised after the last crit; due this week."
+                }
+            };
+
+            var bundle = CopilotEvidenceBuilder.Build(
+                new[] { Call("FindPendingFollowUpsAsync", result) },
+                "No pending follow-ups for Dina. Salma El-Sayed still owes the crit notes.");
+
+            bundle.Evidence.Should().ContainSingle();
+            bundle.Evidence[0].Title.Should().Be("Send crit notes on checkout flow");
+            bundle.Evidence[0].Detail.Should().Contain("Salma El-Sayed");
+        }
+
+        [Fact]
+        public void Build_Clusters_ShowsTheMembersOfTheBiggestCluster()
+        {
+            var result = new[]
+            {
+                new { size = 2, members = new[] { "Sara", "Omar" } },
+                new { size = 1, members = new[] { "Lina" } }
+            };
+
+            var bundle = CopilotEvidenceBuilder.Build(
+                new[] { Call("GetLargestClustersAsync", result) },
+                "Your biggest cluster is Sara and Omar.");
+
+            bundle.Evidence.Should().HaveCount(3);
+            bundle.Evidence[0].Title.Should().Be("Sara");
+            bundle.Evidence[0].Detail.Should().Contain("2 people");
+            bundle.Evidence.Select(e => e.Title).Should().ContainInOrder("Sara", "Omar", "Lina");
+        }
+
+        [Fact]
         public async Task Recorder_RecordsInvokedFunctionAndResult()
         {
             var kernel = Kernel.CreateBuilder().Build();

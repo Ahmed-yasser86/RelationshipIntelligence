@@ -502,6 +502,30 @@ namespace CRUDTests
         }
 
         [Fact]
+        public async Task FindPendingFollowUps_ForOnePerson_OnlyReturnsTheirCommitments()
+        {
+            _persons.Setup(p => p.GetAllPersons()).ReturnsAsync(new List<PersonRespones>
+            {
+                new() { PersonId = PersonA, Name = "Sara" },
+                new() { PersonId = PersonB, Name = "Omar" }
+            });
+            _memory.Setup(m => m.ListForPersonAsync(PersonA)).ReturnsAsync(new List<MemoryEntryResponse>
+            {
+                new() { Kind = Entities.RelationshipMemoryKind.Commitment, Status = Entities.MemoryEntryStatus.Active, Title = "Send notes" }
+            });
+            _memory.Setup(m => m.ListForPersonAsync(PersonB)).ReturnsAsync(new List<MemoryEntryResponse>
+            {
+                new() { Kind = Entities.RelationshipMemoryKind.Commitment, Status = Entities.MemoryEntryStatus.Active, Title = "Other promise" }
+            });
+
+            var raw = await new MemoryTools(_memory.Object, _persons.Object).FindPendingFollowUpsAsync(PersonA.ToString());
+
+            AssertWire(raw, $$"""
+                [{"person":"Sara","personId":"{{PersonA}}","title":"Send notes","detail":null}]
+                """);
+        }
+
+        [Fact]
         public async Task MemoryTools_InvalidId_ReturnsErrorEnvelope()
         {
             var tools = new MemoryTools(_memory.Object, _persons.Object);

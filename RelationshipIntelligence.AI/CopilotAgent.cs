@@ -124,7 +124,7 @@ namespace RelationshipIntelligence.AI
 
             // A just-made disambiguation pick sets the focus; the agent turn
             // below then answers with the focus already resolved.
-            AdoptPendingChoice(session, request.Message.Trim());
+            var adoptedChoice = AdoptPendingChoice(session, request.Message.Trim());
 
             var kernel = await _kernels.CreateAsync();
             kernel.Plugins.AddFromObject(_peopleTools, "people");
@@ -148,6 +148,12 @@ namespace RelationshipIntelligence.AI
             // capability the chat offers is an agent tool, and the model
             // picks the tool — including mention resolution below.
             var goal = await _router.ClassifyAsync(kernel, session, request, cancellationToken);
+            // A focus from an earlier turn must not leak into a new topic:
+            // the router says whether this message still refers to that
+            // person. An explicit pick or app context for THIS message wins.
+            var explicitFocus = adoptedChoice || request.AppContext?.PersonId != null;
+            if (!explicitFocus && session.PersonId != null && !goal.KeepFocus)
+                session.PersonId = null;
             var response = new AgentResponse
             {
                 SessionId = session.SessionId,

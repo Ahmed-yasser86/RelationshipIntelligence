@@ -92,12 +92,21 @@ namespace RelationshipIntelligence.AI
                 .OrderByDescending(e => e.UpdatedAtUtc));
         }
 
-        [KernelFunction, Description("Find unresolved follow-ups: open commitments across the network. Read-only.")]
-        public async Task<string> FindPendingFollowUpsAsync()
+        [KernelFunction, Description("Find unresolved follow-ups: open commitments for one person, or across the network when no person is given. Read-only.")]
+        public async Task<string> FindPendingFollowUpsAsync(
+            [Description("The person's id (Guid), or empty for the whole network.")] string personId = "")
         {
+            Guid? filter = null;
+            if (!string.IsNullOrWhiteSpace(personId))
+            {
+                filter = ToolIds.Parse(personId);
+                if (filter == null)
+                    return ToolJson.Serialize(new ToolResults.Failure("Invalid person id."));
+            }
+
             var people = await _persons.GetAllPersons();
             var result = new List<ToolResults.Memory.FollowUp>();
-            foreach (var person in people.Where(p => p != null).Take(200))
+            foreach (var person in people.Where(p => p != null && (filter == null || p!.PersonId == filter)).Take(200))
             {
                 List<ServiceContracts.DTOs.MemoryDTOs.MemoryEntryResponse> entries;
                 try

@@ -20,6 +20,12 @@ namespace RelationshipIntelligence.AI
         public bool IsExplicitInstruction { get; set; }
         public bool NeedsClarification { get; set; }
         public string? ClarificationPrompt { get; set; }
+        /// <summary>
+        /// True only when the message refers to the person currently in focus
+        /// (name, pronoun, or the same person's topic). False starts a new
+        /// topic, so stale focus must not leak into the next answer.
+        /// </summary>
+        public bool KeepFocus { get; set; } = true;
     }
 
     /// <summary>
@@ -35,13 +41,15 @@ namespace RelationshipIntelligence.AI
              "personRefs":["names mentioned"],
              "isExplicitInstruction":true|false,
              "needsClarification":true|false,
-             "clarificationPrompt":"..."|null}
+             "clarificationPrompt":"..."|null,
+             "keepFocus":true|false}
             Lanes (pick one):
             - greet: hellos, capability questions, small talk.
             - answer: any question answered by reading data (who/what/when/why about contacts, orgs, interactions, events, meetings, outreach, memories, queue, digest, reminders, preferences). DEFAULT for questions.
             - act: the message itself orders ONE concrete mutation ("log a call with Salma", "remind me about X every 10 days", "create ..."). isExplicitInstruction true ONLY here.
             - meeting: plan/log/process a meeting (participants, agenda, transcript, brief).
             - outreach: build a contact batch, drafts, approve drafts, channel choice.
+            keepFocus: true ONLY when the message refers to the person currently in focus (their name, a pronoun such as she/he/they/her/him, or clearly continues that person's topic). false when it starts a new topic, asks about the network in general, or names someone else. Irrelevant when no person is in focus.
             Rules: needsClarification true only when required information is missing (action on nobody, meeting with nobody). Never invent names: personRefs contains ONLY names literally present in the message.
             """;
 

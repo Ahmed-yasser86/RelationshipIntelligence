@@ -114,6 +114,7 @@ namespace RelationshipIntelligence.AI
                     "GetPendingReview" => FromPendingReview(root),
                     "ListOutreachBatches" => FromOutreachBatches(root),
                     "GetDigest" => FromDigest(root),
+                    "GetLargestClusters" => FromClusters(root),
                     "GetPerson" => FromPerson(root),
                     "GetRelationshipState" or "ExplainAttentionSignal"
                         or "GetRelationshipChanges" => FromPersonState(root),
@@ -275,6 +276,10 @@ namespace RelationshipIntelligence.AI
                 if (string.IsNullOrWhiteSpace(title))
                     continue;
                 var details = new List<string>();
+                // Commitments and follow-ups are read across people: name the
+                // person so "Why?" never reads as if it were about someone else.
+                if (Text(element, "personName") is { } personName)
+                    details.Add(personName);
                 if (Text(element, "kind") is { } kind)
                     details.Add(kind);
                 if (Text(element, "detail") is { } detail)
@@ -288,6 +293,34 @@ namespace RelationshipIntelligence.AI
                     RefId = Id(element, "personId"),
                     RefKind = "person"
                 });
+            }
+            return items;
+        }
+
+        private static List<AgentEvidence> FromClusters(JsonElement root)
+        {
+            var items = new List<AgentEvidence>();
+            foreach (var element in Objects(root))
+            {
+                if (!TryProperty(element, "members", out var members) || members.ValueKind != JsonValueKind.Array)
+                    continue;
+                var size = Number(element, "size");
+                foreach (var member in members.EnumerateArray())
+                {
+                    if (member.ValueKind != JsonValueKind.String)
+                        continue;
+                    var name = member.GetString();
+                    if (string.IsNullOrWhiteSpace(name))
+                        continue;
+                    items.Add(new AgentEvidence
+                    {
+                        Title = name!,
+                        Detail = size == null
+                            ? "Member of a shared-context cluster."
+                            : $"Member of a shared-context cluster of {(int)size.Value} people.",
+                        Kind = "derived"
+                    });
+                }
             }
             return items;
         }

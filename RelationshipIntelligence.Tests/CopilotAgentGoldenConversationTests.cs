@@ -342,6 +342,63 @@ namespace CRUDTests
             response.Text.Should().Contain("Sara");
         }
 
+        [Fact]
+        public async Task NewTopic_ClearsStalePersonFocus_SoEvidenceFollowsTheQuestion()
+        {
+            var dina = Guid.NewGuid();
+            var sara = Guid.NewGuid();
+            var omar = Guid.NewGuid();
+            _persons.Setup(p => p.GetAllPersons()).ReturnsAsync(new List<PersonRespones>
+            {
+                new() { PersonId = dina, Name = "Dina Samir" }
+            });
+            _persons.Setup(p => p.GetPersonByPersonId(dina))
+                .ReturnsAsync(new PersonRespones { PersonId = dina, Name = "Dina Samir" });
+            _scoring.Setup(s => s.GetQueueAsync(It.IsAny<int>())).ReturnsAsync(new List<RelationshipHealthResponse>
+            {
+                new()
+                {
+                    PersonId = dina, Name = "Dina Samir", Band = "Healthy",
+                    UrgencyScore = 18, InteractionCount = 5, SilenceDays = 5, EvidenceStatus = "Established"
+                }
+            });
+            _network.Setup(n => n.GetGraphAsync()).ReturnsAsync(new NetworkGraphResponse
+            {
+                Nodes = new List<NetworkNodeResponse>
+                {
+                    new() { PersonId = sara, Name = "Sara" },
+                    new() { PersonId = omar, Name = "Omar" }
+                },
+                Clusters = new List<List<Guid>> { new() { sara, omar } }
+            });
+            _chat
+                .Text(AnswerRoute)
+                .Text("Dina is healthy; 5 interactions, quiet 5d.")
+                .Text("""{"goal":"answer","personRefs":[],"isExplicitInstruction":false,"needsClarification":false,"keepFocus":false}""")
+                .ToolThenText(
+                    "network",
+                    "GetLargestClustersAsync",
+                    new KernelArguments { ["top"] = 5 },
+                    "Your biggest cluster is Sara and Omar.");
+
+            var agent = CreateAgent();
+            var first = await agent.ChatAsync(new AgentChatRequest
+            {
+                Message = "what about Dina?",
+                AppContext = new AgentAppContext { PersonId = dina }
+            });
+            first.Evidence.Should().Contain(e => e.Title == "Dina Samir");
+
+            var second = await agent.ChatAsync(new AgentChatRequest
+            {
+                SessionId = first.SessionId,
+                Message = "what is the biggest cluster in my contacts?"
+            });
+
+            second.Evidence.Should().NotContain(e => e.Title == "Dina Samir");
+            second.Evidence.Select(e => e.Title).Should().Contain(new[] { "Sara", "Omar" });
+        }
+
         private sealed class ScriptedKernelFactory : IKernelFactory
         {
             private readonly ScriptedChat _chat;

@@ -543,7 +543,8 @@ namespace RelationshipIntelligence.AI
             Regex.IsMatch(
                 text,
                 $@"(?<![\p{{L}}\p{{N}}]){Regex.Escape(term)}(?![\p{{L}}\p{{N}}])",
-                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+                TimeSpan.FromMilliseconds(100));
 
         // ---- JSON helpers -----------------------------------------------------
 

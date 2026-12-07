@@ -15,7 +15,7 @@ namespace RelationshipIntelligence.AI
     {
         public const int DefaultMaxChars = 2000;
 
-        private static readonly Regex SafeLabel = new("^[a-z0-9_-]{1,40}$", RegexOptions.Compiled);
+        private static readonly Regex SafeLabel = new("^[a-z0-9_-]{1,40}$", RegexOptions.Compiled, TimeSpan.FromMilliseconds(100));
 
         public static string Block(string label, string? value, int maxChars = DefaultMaxChars)
         {

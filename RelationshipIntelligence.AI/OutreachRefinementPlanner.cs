@@ -137,7 +137,8 @@ namespace RelationshipIntelligence.AI
             return Regex.IsMatch(
                 memberName,
                 $@"(?<![\p{{L}}\p{{N}}]){Regex.Escape(query)}(?![\p{{L}}\p{{N}}])",
-                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+                TimeSpan.FromMilliseconds(100));
         }
 
         private static List<string> Normalize(IReadOnlyList<string> names) =>

@@ -17,7 +17,7 @@ namespace RelationshipIntelligence.AI
     {
         public const int MaxKeys = 20;
 
-        private static readonly Regex SafeToken = new("^[A-Za-z0-9_.:-]{1,24}$", RegexOptions.Compiled);
+        private static readonly Regex SafeToken = new("^[A-Za-z0-9_.:-]{1,24}$", RegexOptions.Compiled, TimeSpan.FromMilliseconds(100));
 
         public static string Summarize(KernelArguments? arguments)
         {

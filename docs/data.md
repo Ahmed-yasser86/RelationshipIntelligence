@@ -24,7 +24,7 @@ controllers add a second check. (`AppDBContext.cs:15-21,76-233`)
 
 ## Seeds and migrations
 
-- 30 migrations; newest `20260914155802_PreferenceAuditAndGlobalDefaults`
+- 28 migrations; newest `20260914155802_PreferenceAuditAndGlobalDefaults`
   (audit + global defaults tables), previous `20260914121700_IngestionAndPreferences`.
 - Static seeds: 1 user (`testuser@contactsmanager.dev`), 10 countries,
   channels, tags, circles, social accounts, 10 persons, 10 roles/notes/

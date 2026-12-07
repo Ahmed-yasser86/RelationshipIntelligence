@@ -18,11 +18,17 @@ function readableBody(text: string): string {
     try {
       const parsed = JSON.parse(trimmed) as {
         message?: unknown;
+        detail?: unknown;
         title?: unknown;
         errors?: unknown;
       };
       if (typeof parsed.message === "string" && parsed.message !== "") {
         return parsed.message;
+      }
+      // ProblemDetails carries the actionable text in `detail`; `title` is
+      // only the HTTP reason phrase ("Conflict", "Bad Request").
+      if (typeof parsed.detail === "string" && parsed.detail !== "") {
+        return parsed.detail;
       }
       if (typeof parsed.title === "string" && parsed.title !== "") {
         const details =

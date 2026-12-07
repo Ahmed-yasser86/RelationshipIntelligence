@@ -142,7 +142,19 @@ builder.Services.AddDataProtection()
     .PersistKeysToFileSystem(new DirectoryInfo(dataProtectionKeysPath))
     .SetApplicationName("RelationshipIntelligence");
 builder.Services.AddSingleton<IApiKeyProtector, ApiKeyProtector>();
-builder.Services.AddScoped<KernelFactory>();
+builder.Services.AddScoped<KernelFactory>(sp => new KernelFactory(
+    sp.GetRequiredService<IAiProviderSettingsService>(),
+    sp.GetService<IConfiguration>()?["Ai:FallbackModel"]));
+builder.Services.AddScoped<IKernelFactory>(sp => sp.GetRequiredService<KernelFactory>());
+builder.Services.AddScoped<ChatCallExecutor>();
+builder.Services.AddScoped<CopilotRouter>();
+builder.Services.AddScoped<CopilotPersonResolver>();
+builder.Services.AddScoped<CopilotConversationalFlow>();
+builder.Services.AddScoped<CopilotOutreachFlow>();
+builder.Services.AddScoped<MutatingToolAuditFilter>();
+builder.Services.AddSingleton<ProviderCircuitBreaker>();
+builder.Services.AddSingleton<AiUsageMeter>();
+builder.Services.AddSingleton<KeyedAsyncLock>();
 builder.Services.AddScoped<RelationshipPlugin>();
 // Single production AI path: the LLM agent with tools. There is no
 // legacy/non-LLM agent and no mode switch.
@@ -150,7 +162,18 @@ builder.Services.AddScoped<ICopilotService, CopilotService>();
 builder.Services.AddScoped<IMeetingExtractor, MeetingExtractor>();
 builder.Services.AddScoped<ICopilotAgent, CopilotAgent>();
 builder.Services.AddSingleton<IAgentSessionStore, AgentSessionStore>();
-builder.Services.AddScoped<RelationshipQueryPlugin>();
+builder.Services.AddScoped<PeopleTools>();
+builder.Services.AddScoped<ScoringTools>();
+builder.Services.AddScoped<EventTools>();
+builder.Services.AddScoped<MemoryTools>();
+builder.Services.AddScoped<MeetingTools>();
+builder.Services.AddScoped<InteractionTools>();
+builder.Services.AddScoped<OrganizationTools>();
+builder.Services.AddScoped<OutreachTools>();
+builder.Services.AddScoped<PreferenceTools>();
+builder.Services.AddScoped<DigestTools>();
+builder.Services.AddScoped<NetworkTools>();
+builder.Services.AddScoped<ReviewTools>();
 builder.Services.AddScoped<PlanningPlugin>();
 builder.Services.AddScoped<ActionPlugin>();
 builder.Services.AddScoped<IMeetingService, MeetingService>();

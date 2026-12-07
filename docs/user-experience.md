@@ -126,7 +126,8 @@ card: the fallback rhythm used only where no per-person rhythm is set.
 
 ## Copilot drawer (everywhere)
 
-One agent, ~40 read tools + confirmation-gated writes, over owner-scoped
+One agent, 37 read tools across 12 capability classes plus planning
+helpers and confirmation-gated writes, over owner-scoped
 services — it can only ever see the caller's own data. It answers with
 citations and evidence, proposes before mutating, accepts spelling
 variants before claiming absence, and reports every member for org

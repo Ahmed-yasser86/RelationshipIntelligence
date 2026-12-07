@@ -19,6 +19,7 @@ interface AuthContextValue {
   user: SessionUser | null;
   ready: boolean;
   login: (email: string, password: string) => Promise<void>;
+  demoLogin: () => Promise<void>;
   register: (input: {
     PersonName: string;
     Email: string;
@@ -70,6 +71,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser({ name: res.personeName || email, email: res.personeEmail || email });
   }, []);
 
+  // The demo session is issued by the server: no demo credentials in the bundle.
+  const demoLogin = useCallback(async () => {
+    // The API's global content-type filter rejects a bodiless POST (415),
+    // so send an empty JSON body.
+    const res = await api.post<AuthResponse>("/api/Account/PostDemoLogin", {});
+    setToken(res.token);
+    localStorage.setItem("ri.email", res.personeEmail || "");
+    setUser({ name: res.personeName || "Recruiter Demo", email: res.personeEmail || "" });
+  }, []);
+
   const register = useCallback(
     async (input: {
       PersonName: string;
@@ -103,8 +114,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ user, ready, login, register, logout }),
-    [user, ready, login, register, logout],
+    () => ({ user, ready, login, demoLogin, register, logout }),
+    [user, ready, login, demoLogin, register, logout],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

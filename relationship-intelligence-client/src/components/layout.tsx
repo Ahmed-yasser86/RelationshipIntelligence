@@ -59,7 +59,7 @@ export function Layout() {
   return (
     <div className="min-h-screen bg-background text-foreground">
       <div className="mx-auto flex min-h-screen max-w-6xl">
-        <aside className="flex w-60 shrink-0 flex-col border-r bg-card/60 px-4 py-6 max-md:hidden">
+        <aside className="sticky top-0 flex h-screen w-60 shrink-0 flex-col overflow-hidden border-r bg-card/60 px-4 py-6 max-md:hidden">
           <Link to="/" className="mb-1 px-2 font-display text-[22px] font-semibold tracking-tight">
             Relationship Intelligence
           </Link>
@@ -69,7 +69,7 @@ export function Layout() {
           <div className="mb-4 px-2">
             <GlobalLog />
           </div>
-          <nav className="flex flex-col gap-4">
+          <nav className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
             {NAV_GROUPS.map((group) => (
               <div key={group.label}>
                 <p className="mb-1 px-2.5 text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">
@@ -146,6 +146,14 @@ export function Layout() {
                 {label}
               </NavLink>
             ))}
+            <Button
+              variant="outline"
+              size="sm"
+              className="ml-auto shrink-0"
+              onClick={() => openCopilot()}
+            >
+              <Sparkles className="h-4 w-4" /> Ask co-pilot
+            </Button>
           </div>
           <Outlet />
         </main>

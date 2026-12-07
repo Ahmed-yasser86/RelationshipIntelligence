@@ -2,6 +2,7 @@ import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Layout } from "@/components/layout";
 import { AuthProvider, useAuth } from "@/lib/auth";
 import { CopilotProvider } from "@/lib/copilot";
+import { DemoLogin } from "@/pages/DemoLogin";
 import { Digest } from "@/pages/Digest";
 import { Found } from "@/pages/Found";
 import { Login } from "@/pages/Login";
@@ -40,6 +41,7 @@ export function App() {
     <AuthProvider>
       <CopilotProvider>
       <Routes>
+        <Route path="/demo" element={<DemoLogin />} />
         <Route
           path="/login"
           element={

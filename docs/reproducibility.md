@@ -6,7 +6,7 @@ from this page alone.
 - **Runtime**: .NET SDK 9.0.308 (`global.json`), all projects
   `net9.0`; Node for the client (Vite 8, React 19, TypeScript).
 - **Database**: SQL Server (`DESKTOP-NFBJBC8/Contect_Manager` in dev
-  config); schema via `dotnet ef database update` (30 migrations).
+  config); schema via `dotnet ef database update` (28 migrations).
   Seed: 1 user + 10 persons + lookups via `HasData`; e2e login
   `testuser@contactsmanager.dev` / `Test123!` (stored hash is stale —
   documented in code, do not "fix" the hash alone).

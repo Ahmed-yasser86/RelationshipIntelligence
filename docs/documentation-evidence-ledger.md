@@ -25,7 +25,7 @@ Tier C = comments/history, Tier D = labelled inference.
 | Network is deterministic; no random seeds | `NetworkAnalyzer` | `NetworkAnalyzer.cs:27-30,74-85` | A | high | VERIFIED |
 | Edges never represent observed communication | `docs/METHODOLOGY.md` §7 + code | `docs/METHODOLOGY.md:52-60`; `NetworkAnalyzer.cs:27-72` | B+A | high | VERIFIED |
 | Interaction log is the sole writer of relationship-state-affecting completion | `InteractionService.LogAsync` | `RelationshipIntelligence.Core/Services/InteractionService.cs:62-86` | A | high | VERIFIED |
-| Reminder view/snooze/skip/disable never create interactions | `RelationshipPreferenceService` + plugins | `RelationshipPreferenceService.cs:209-265`; `RelationshipQueryPlugin.cs:713` | A | high | VERIFIED |
+| Reminder view/snooze/skip/disable never create interactions | `RelationshipPreferenceService` + plugins | `RelationshipPreferenceService.cs:209-265`; `AI/PreferenceTools.cs` | A | high | VERIFIED |
 | `CompleteAsync` endpoint writes nothing; throws unless already disabled | `RelationshipPreferenceService.CompleteAsync` | `RelationshipPreferenceService.cs:236-253` | A | high | VERIFIED |
 | Extraction never writes durable state; approval is the only write path | `IngestionService` | `RelationshipIntelligence.Core/Services/IngestionService.cs:546-547,626-643` | A | high | VERIFIED |
 | Idempotency via normalized-text SHA-256 hash + meeting-scoped dedupe | `IngestionService.HashSource/SubmitAsync` | `IngestionService.cs:86-92,110-113` | A | high | VERIFIED |
@@ -34,9 +34,9 @@ Tier C = comments/history, Tier D = labelled inference.
 | Suggestion exclusion respected in Digest and all Outreach signal paths | services | `DigestService.cs:107-124`; `OutreachService.cs:277-294` | A | high | VERIFIED |
 | Digest selection: urgency ≥ threshold, silence > 7d, weekly delivery dedupe, HMAC-signed action URLs | `DigestService` | `RelationshipIntelligence.Core/Services/DigestService.cs:123-143,150-163` | A | high | VERIFIED |
 | Meeting lifecycle Preparation→Draft→Processing→Processed→Confirmed; agenda never becomes evidence | `MeetingService` | `MeetingService.cs:246-344,808-871`; `IngestionService.cs:152-157` | A | high | VERIFIED |
-| Copilot never computes scores; tools are read-only except confirmation-gated actions | plugins + prompts | `RelationshipQueryPlugin.cs:12-16`; `CopilotPrompts.cs:19-21` | A | high | VERIFIED |
+| Copilot never computes scores; tools are read-only except confirmation-gated actions | plugins + prompts | `AI/*Tools.cs` (12 read capability classes; writes only in `ActionPlugin.cs`); `CopilotPrompts.cs` (System) | A | high | VERIFIED |
 | Owner isolation via `ApplicationUserId == _currentUserId` query filters on all user tables | `AppDBContext` | `RelationshipIntelligence.Infrastructure/DBContext/AppDBContext.cs:15-21,76-233` | A | high | VERIFIED |
-| 272 unit/integration + 24 controller tests green at documentation time | test run | `RelationshipIntelligence.Tests` (272), `RelationshipIntelligence.ControllerTests` (24) | A | high | VERIFIED |
+| 516 unit/integration + 26 controller tests green at documentation time | test run | `RelationshipIntelligence.Tests` (516), `RelationshipIntelligence.ControllerTests` (26) | A | high | VERIFIED |
 | Scoring uses exponential decay from interaction history (literature basis) | project docs | `docs/METHODOLOGY.md:14-21` | B | medium | DOCUMENTED BUT UNVERIFIED |
 | Specific literature citations for decay parameters | — | none found in repo | — | — | NOT IMPLEMENTED |
 | `NoScore` tag excludes a person from all scoring surfaces | `RelationshipScoringService` | `RelationshipScoringService.cs:354-365` | A | high | VERIFIED |

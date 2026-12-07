@@ -48,18 +48,18 @@ namespace RelationshipIntelligence.AI
             var chat = kernel.GetRequiredService<IChatCompletionService>();
 
             var source = new StringBuilder();
-            source.AppendLine($"TITLE: {input.Title}");
+            source.AppendLine(PromptContext.Block("meeting_title", input.Title, 300));
             source.AppendLine($"DATE: {input.OccurredAtUtc:yyyy-MM-dd}");
             if (!string.IsNullOrWhiteSpace(input.Description))
-                source.AppendLine($"DESCRIPTION (user context): {input.Description}");
+                source.AppendLine(PromptContext.Block("meeting_description", input.Description, 1000));
             if (input.KnownPeople.Count > 0)
-                source.AppendLine("KNOWN CONTACTS: " + string.Join("; ", input.KnownPeople.Select(p => p.Name)));
+                source.AppendLine(PromptContext.BlockLines("known_contacts", input.KnownPeople.Select(p => p.Name)));
             if (input.ActiveMemoryTitles.Count > 0)
-                source.AppendLine("CANONICAL MEMORY (do not re-suggest): " + string.Join("; ", input.ActiveMemoryTitles.Take(50)));
+                source.AppendLine(PromptContext.BlockLines("canonical_memory", input.ActiveMemoryTitles.Take(50)));
             if (!string.IsNullOrWhiteSpace(input.Transcript))
-                source.AppendLine("TRANSCRIPT: " + Truncate(input.Transcript, 40000));
+                source.AppendLine(PromptContext.Block("meeting_transcript", input.Transcript, 40000));
             if (!string.IsNullOrWhiteSpace(input.Notes))
-                source.AppendLine("NOTES: " + Truncate(input.Notes, 10000));
+                source.AppendLine(PromptContext.Block("meeting_notes", input.Notes, 10000));
 
             var history = new ChatHistory(ExtractionPrompt + "\n" + string.Join("\n", input.ActiveMemoryTitles.Take(20)));
             if (!string.IsNullOrWhiteSpace(input.UserInstructions))

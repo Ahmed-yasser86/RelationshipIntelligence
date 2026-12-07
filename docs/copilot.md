@@ -16,16 +16,19 @@ flowchart LR
 
 - **Routing** (`CopilotAgent.ChatAsync`): one LLM call classifies the
   request into a lane (`greet` / `answer` / `act` / `meeting` /
-  `outreach`); a second LLM call with function-calling answers. No
-  keyword or regex routing exists anywhere in the chat path.
-- **Read tools** (`RelationshipQueryPlugin`, ~40 `KernelFunction`s):
-  `QueryContacts` (the general contact finder — every filter the user
-  names maps to a parameter), `ListInteractions` (per-person, type +
-  since), `ListOrganizations` / `ListOrganizationMembers`,
-  `ListEvents`, `ListMeetings`, `ListOutreachBatches`, `ListMemories`,
-  queue/digest/reminder/preference/history readers, plus analytic
-  finders (outside-cadence, trajectory changes, upcoming important
-  events, pending follow-ups, explainers). Every tool inherits user
+  `outreach` / `unknown`); a second LLM call with function-calling
+  answers. The classification also carries the person references and
+  whether the message still refers to the person in focus, so stale
+  focus never leaks into a new topic. No keyword or regex routing
+  exists anywhere in the chat path.
+- **Read tools** (12 capability classes, 37 `KernelFunction`s):
+  `PeopleTools` (`QueryContacts` is the general contact finder every
+  filter maps into), `ScoringTools` (queue, cadence, changes,
+  explainers), `InteractionTools`, `OrganizationTools`,
+  `EventTools`, `MeetingTools`, `MemoryTools` (context, goals,
+  commitments, follow-ups), `OutreachTools`, `PreferenceTools`,
+  `DigestTools`, `NetworkTools` (per-person context and the largest
+  shared-context clusters), `ReviewTools`. Every tool inherits user
   isolation from the service it calls.
 - **Write tools** (`ActionPlugin`): log interaction, record event, edit
   memory, create goal, create meeting draft, confirm findings, accept
@@ -36,9 +39,10 @@ flowchart LR
   (`ProposeReminder/ProposeCadence`) return a proposal first and write
   only on confirmation; unsupported schedules are rejected honestly via
   the deterministic `PreferenceScheduleParser`.
-- **Planning tools** (`PlanningPlugin`): meeting briefs, call briefs,
-  outreach batch previews, draft previews, plan suggestions, memory-gap
-  proposals — all reviewable previews, none contacting anyone.
+- **Planning tools** (`PlanningPlugin`): meeting briefs, call briefs
+  (a non-persisting CallPrep preview), outreach batch previews, draft
+  previews, plan suggestions, memory-gap proposals — all reviewable
+  previews, none contacting anyone.
 - **Provider setup**: per-user Gemini/OpenAI-compatible key, model, and
   base URL (`AiProviderSettings`, DataProtected at rest, never returned
   by the API). Unconfigured → 409 with setup guidance; provider outage
@@ -48,7 +52,21 @@ flowchart LR
   substantive answer (Observed / Derived / Interpretation /
   Recommendation), never an inference as fact, deterministic outputs
   explained never recomputed, user memory canonical, concise human
-  voice, tools never named.
+  voice, tools never named. Prompts live in `PromptRegistry` with ids
+  and versions; every response records the version it used.
+- **Resilience**: every model call goes through `ChatCallExecutor`
+  (bounded timeout, transient-only retries with backoff, no retry after
+  a tool ran, cancellation through from the HTTP request) with a
+  per-user `ProviderCircuitBreaker` and an optional fallback model.
+  Provider failures are classified (bad key, bad model, quota,
+  transient) into distinct messages. Sessions are owner-scoped,
+  expiring, and locked per conversation so two sends cannot interleave.
+- **Context safety**: untrusted user text is delimited, history is
+  sanitized, tool output is budgeted, and mutating tool calls are
+  audited with redacted payloads. Answers use the structured
+  `AgentAnswer` contract (claims are dropped unless a tool returned the
+  cited person), and evidence is derived from the tool calls the answer
+  actually made.
 
 The user-facing result looks like this: an answer over the user's own queue,
 followed by an expandable list of the exact contacts the agent checked.

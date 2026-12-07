@@ -33,7 +33,8 @@ thin; a meeting pipeline where planned context never becomes evidence;
 AI-assisted ingestion where pasted text becomes reviewable proposals;
 per-person cadence, reminders, and intentional-contact preferences that
 constrain surfacing without touching scores; and an agentic Copilot over
-~40 read tools plus confirmation-gated writes, answering "who works at
+37 read tools across 12 capability classes plus planning helpers and
+confirmation-gated writes, answering "who works at
 Proceedit?" with 15 cited names and "who did I call since last week?"
 from the actual log.
 

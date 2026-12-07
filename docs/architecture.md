@@ -57,14 +57,15 @@ fails the build.
 - **DTO / Data Mapper** — `Core/DTOs` wire shapes per area
   (`MeetingResponse.FromMeeting`, `EventResponse.FromEvent`,
   `PersonViewDTO` converters); entities never cross the API boundary.
-- **Plugin / Tool** (Semantic Kernel) — `RelationshipQueryPlugin`
-  (~40 read tools), `PlanningPlugin`, `ActionPlugin`; the agent
-  discovers capabilities via `[KernelFunction]` + `Description`, so new
-  tools need no routing changes.
+- **Plugin / Tool** (Semantic Kernel) — 12 read-capability classes
+  (37 tools), `PlanningPlugin`, `ActionPlugin`; the agent discovers
+  capabilities via `[KernelFunction]` + `Description`, so new tools
+  need no routing changes.
 - **Agent loop** — `CopilotAgent.ChatAsync`: classify lane → route to
   handler → tool-call answer turn → enrich evidence/citations/actions.
   Session state (`AgentSessionStore`, 30-min expiring) carries focus,
-  disambiguation picks, and batch context across turns.
+  disambiguation picks, and batch context across turns; the router
+  clears a stale focus when the message starts a new topic.
 - **State machine (derived, not stored)** — reminder state
   (Disabled/Idle/Due/Snoozed/Skipped/Completed) computed in
   `GetReminderStateAsync` from stored fields, so state can never drift
@@ -102,29 +103,31 @@ fails the build.
   area). Pure rules (`TieDecayModel`, `PersonaPriors`,
   `NetworkAnalyzer`) are statics, unit-tested without keys or network.
 - **AI** (`RelationshipIntelligence.AI`, references Core only) —
-  `CopilotAgent`, `RelationshipQueryPlugin`, `PlanningPlugin`,
-  `ActionPlugin`, `CopilotService` (legacy single-shot Q&A kept for
-  briefing/plan/draft helpers), `IngestionExtractor` +
-  `MeetingExtractor` (LLM → strict contract), `KernelFactory`,
-  `AgentSessionStore`, `PersonNameExtractor` (typo-tolerant
-  similarity), `PreferenceScheduleParser` (natural language →
-  supported days).
+  `CopilotAgent` with `CopilotRouter`, `CopilotPersonResolver`,
+  `CopilotConversationalFlow`, `CopilotOutreachFlow`; the 12 read
+  capability classes, `PlanningPlugin`, `ActionPlugin`, `CopilotService`
+  (legacy single-shot Q&A kept for briefing/plan/draft helpers),
+  `IngestionExtractor` + `MeetingExtractor` (LLM → strict contract),
+  `KernelFactory`, `AgentSessionStore`, `PromptRegistry`,
+  `ChatCallExecutor` + `ProviderCircuitBreaker`, `PersonNameExtractor`
+  (typo-tolerant similarity), `PreferenceScheduleParser` (natural
+  language → supported days).
 - **Infrastructure** (`RelationshipIntelligence.Infrastructure`) — EF
   Core `AppDBContext` (31 `DbSet`s, per-user global query filters),
-  one repository class per contract, 30 migrations. SQL Server
+  one repository class per contract, 28 migrations. SQL Server
   (`Contect_Manager`); seeds (1 user, 10 persons + lookups,
   11-contact demo workspace).
 - **Api** (`RelationshipIntelligence.Api`, composition root) — 10
   controllers + `CustomWebController` base with global auth filter,
   JWT Bearer (lowercase `jwt:` keys), ownership filters, CORS,
   `RelationshipMaintenanceJob` (nightly recompute).
-- **Client** (`relationship-intelligence-client/src`) — `pages/` (16),
+- **Client** (`relationship-intelligence-client/src`) — `pages/` (17),
   `components/` (attention-row, explain-drawer, briefing-block,
   preference-card, ingest-dialog, copilot-drawer, …), `lib/` (`api.ts`
   token + 401 handling, `auth.tsx`, `copilot.tsx`, `ingestion.ts`,
   `format.ts` canonical silence mirror, `types.ts` camelCase wire
   shapes). React 19 + TypeScript + Vite + Tailwind.
-- **Tests** (296: 272 + 24) — one class per area, mocks at every
+- **Tests** (542: 516 + 26) — one class per area, mocks at every
   contract boundary.
 
 ## Honest limitations

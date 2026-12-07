@@ -1,6 +1,6 @@
 # Co-pilot Agent Hardening Plan (SSOT)
 
-Status: **active** · Owner: Ahmed · Last updated: 2026-12-06
+Status: **complete (C3 deferred)** · Owner: Ahmed · Last updated: 2026-12-07
 
 This file is the single source of truth for the co-pilot agent hardening work.
 Every task has an id, a status, red-first tests, and acceptance criteria.
@@ -246,3 +246,30 @@ version used. Tests: every prompt has a unique id/version.
 3. **B3 → B4** · prompt and context safety.
 4. **E1 → E2 → F1 → D1** · build the regression net before refactoring.
 5. **C1 → C2**, then **B5, B6, D2, D3, F2** as capacity allows.
+
+---
+
+## Post-plan follow-ups (2026-12-07)
+
+Live-behavior fixes found after the plan closed. Same rules: red-first, full
+suites green.
+
+- **Call-brief loop.** The meeting lane demanded a title and date on every
+  turn, trapping "call brief for X" in a clarification loop. It now maps the
+  participants and hands the turn to the agent, which chooses a brief, a
+  meeting draft, or a log. `PlanningPlugin.PrepareCallBriefAsync` now returns
+  the non-persisting CallPrep preview its description always promised (it used
+  to create an outreach batch silently).
+- **Biggest-cluster questions.** `NetworkGraphResponse` now carries the
+  analyzed connected components, and `network.GetLargestClustersAsync` answers
+  from real shared-context clusters instead of organization member counts.
+  Cluster members produce evidence rows.
+- **Evidence stayed on the asked person.** The router reports `keepFocus`;
+  `CopilotAgent` clears a person focus from an earlier turn when the message
+  starts a new topic (an explicit pick or app-context person always wins).
+  Memory/follow-up evidence names the person it belongs to, and
+  `FindPendingFollowUpsAsync` accepts a person id so a follow-up check can be
+  scoped instead of returning the whole network.
+- **Coverage:** 542 tests (516 unit/integration + 26 controller), including a
+  two-turn golden conversation for stale focus, evidence attribution and
+  cluster tests, and a wire test for person-scoped follow-ups.

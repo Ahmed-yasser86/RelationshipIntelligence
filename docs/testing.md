@@ -1,6 +1,6 @@
 # Testing strategy: invariants, not counts
 
-272 tests in `RelationshipIntelligence.Tests`, 24 in
+516 tests in `RelationshipIntelligence.Tests`, 26 in
 `RelationshipIntelligence.ControllerTests`, green on every push
 (`dotnet test RelationshipIntelligence.sln`). The suite is hermetic:
 xUnit + Moq + EF-mocked repositories, stubbed extractors/providers,
@@ -28,12 +28,19 @@ limits, slot mapping, conflict analysis, approve gating);
 `MeetingServiceTests` + `MeetingPipelineIntegrationTests`
 (begin/process/confirm guards, brief-only confirm, extractor→rows).
 
-**Copilot & search** — `RelationshipQueryPluginTests` (unknown-id
-safety, org-member completeness, filter passthrough, interaction/
-event/meeting/memory filters); `PersonSearcherServiceTests`
-(name/company composite search, evidence filters);
-`PersonNameExtractorTests` (similarity thresholds);
-`AgentSessionStoreTests` (session create/isolate per owner).
+**Copilot & search** — `RelationshipToolsTests` +
+`RelationshipToolWireFormatTests` (unknown-id safety, org-member
+completeness, filter passthrough, exact JSON per capability family);
+`RelationshipToolsSurfaceTests` (the pinned 63-tool surface);
+`CopilotAgentGoldenConversationTests` (scripted model: routing, tool
+choice, evidence grounding, structured answers, stale-focus clearing);
+`CopilotEvidenceBuilderTests` (evidence only from tools actually used,
+person attribution, cluster members); `AgentAnswerParserTests`;
+`AgentSessionStoreTests` + `AgentSessionStoreExpiryTests` (owner
+isolation, expiry); `ChatCallExecutorTests` (timeout, retry, cancel);
+`ProviderCircuitBreakerTests`; `ToolResultBudgetTests`;
+`PersonSearcherServiceTests` (name/company composite search, evidence
+filters); `PersonNameExtractorTests` (similarity thresholds).
 
 **Outreach, digest, memory, events, network, orgs** —
 `OutreachServiceTests` (signal→member build, per-person grounding,

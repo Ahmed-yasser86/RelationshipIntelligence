@@ -53,6 +53,7 @@ namespace CRUDTests
                 "GetDigestAsync",
                 "GetGlobalDefaultsAsync",
                 "GetInteractionHistoryAsync",
+                "GetLargestClustersAsync",
                 "GetMeetingAsync",
                 "GetMeetingHistoryAsync",
                 "GetNetworkContextAsync",

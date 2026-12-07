@@ -273,8 +273,8 @@ namespace RelationshipIntelligence.AI
             {
                 if (goal.PersonRefs.Count == 0)
                 {
-                    response.Text += "Who are you meeting? Give me names and I'll map them to your contacts — I won't invent participants.";
-                    response.NeedsInput = new AgentClarification { Prompt = "Who are you meeting?", Options = new List<string>() };
+                    response.Text += "Who is the call or meeting with? Give me a name and I'll map it to your contacts.";
+                    response.NeedsInput = new AgentClarification { Prompt = "Who is the call or meeting with?", Options = new List<string>() };
                     session.CurrentTask = "meeting-prep";
                     return;
                 }
@@ -282,8 +282,7 @@ namespace RelationshipIntelligence.AI
                 // Resolve each named participant via the same QueryContacts
                 // path the agent uses (exact + spelling variants inside the
                 // tool chain). Only the unambiguous single-match fast path
-                // stays here so a fresh meeting can start without a model
-                // round-trip; zero/multi matches defer to the agent turn,
+                // stays here; zero/multi matches defer to the agent turn,
                 // which disambiguates with evidence instead of dead-ending.
                 var mapped = new List<Guid>();
                 foreach (var name in goal.PersonRefs.Distinct(StringComparer.OrdinalIgnoreCase).Take(10))
@@ -297,12 +296,16 @@ namespace RelationshipIntelligence.AI
                     mapped.Add(candidates[0].Id);
                 }
 
-                response.Text += $"I can prepare for a meeting with {string.Join(", ", goal.PersonRefs.Distinct(StringComparer.OrdinalIgnoreCase).Take(10))}. Give me a title and date — for example \"Partnership review tomorrow at 10\" — and I'll create the preparation.";
                 session.CurrentTask = "meeting-prep";
                 session.SelectedPersonIds.Clear();
                 session.SelectedPersonIds.AddRange(mapped);
-                session.PendingApprovals.Add("meeting-participants:" + string.Join(",", mapped));
-                response.Actions.Add(new AgentAction { Kind = "prepare-meeting", Label = "Start meeting preparation", Payload = string.Join(",", mapped) });
+                if (mapped.Count == 1)
+                    session.PersonId = mapped[0];
+
+                // The agent turn decides what the user actually wants: a call
+                // brief (planning.PrepareCallBriefAsync), a meeting draft, or
+                // a log. Never force a title/date the user did not ask for.
+                await _conversation.HandleAsync(kernel, session, request, response, cancellationToken);
                 return;
             }
 

@@ -33,6 +33,9 @@ namespace CRUDTests
         private readonly Mock<IPersonGetterService> _persons = new();
         private readonly Mock<IOrganizationService> _organizations = new();
         private readonly Mock<ICurrentUserService> _currentUser = new();
+        private readonly Mock<IPersonSearcherService> _searcher = new();
+        private readonly Mock<IOutreachService> _outreach = new();
+        private readonly Mock<INetworkAnalysisService> _network = new();
         private readonly ScriptedChat _chat = new();
 
         public CopilotAgentGoldenConversationTests()
@@ -46,13 +49,12 @@ namespace CRUDTests
             var interactions = Mock.Of<IInteractionService>();
             var memory = Mock.Of<IRelationshipMemoryService>();
             var events = Mock.Of<IEventService>();
-            var network = Mock.Of<INetworkAnalysisService>();
-            var searcher = Mock.Of<IPersonSearcherService>();
+            var searcher = _searcher.Object;
             var meetings = Mock.Of<IMeetingService>();
             var digest = Mock.Of<IDigestService>();
             var preferences = Mock.Of<IRelationshipPreferenceService>();
             var copilot = Mock.Of<ICopilotService>();
-            var outreach = Mock.Of<IOutreachService>();
+            var outreach = _outreach.Object;
             var chatCalls = new ChatCallExecutor(NullLogger<ChatCallExecutor>.Instance);
             var peopleTools = new PeopleTools(_persons.Object, searcher, _scoring.Object);
             var scoringTools = new ScoringTools(_scoring.Object);
@@ -64,7 +66,7 @@ namespace CRUDTests
             var outreachTools = new OutreachTools(outreach);
             var preferenceTools = new PreferenceTools(preferences);
             var digestTools = new DigestTools(digest);
-            var networkTools = new NetworkTools(network);
+            var networkTools = new NetworkTools(_network.Object);
             var reviewTools = new ReviewTools(_persons.Object, memory, meetings);
             var people = new CopilotPersonResolver(peopleTools);
             var conversation = new CopilotConversationalFlow(
@@ -239,6 +241,105 @@ namespace CRUDTests
 
             response.Evidence.Should().BeEmpty();
             _scoring.Verify(s => s.GetQueueAsync(It.IsAny<int>()), Times.Never);
+        }
+
+        [Fact]
+        public async Task CallBriefRequest_PreparesTheBrief_InsteadOfAskingForTitleAndDate()
+        {
+            var mohamed = Guid.NewGuid();
+            _persons.Setup(p => p.GetAllPersons()).ReturnsAsync(new List<PersonRespones>
+            {
+                new() { PersonId = mohamed, Name = "Mohamed Farouk" }
+            });
+            _persons.Setup(p => p.GetPersonByPersonId(mohamed))
+                .ReturnsAsync(new PersonRespones { PersonId = mohamed, Name = "Mohamed Farouk" });
+            _searcher
+                .Setup(s => s.SearchPersonsByCompositeFilter(
+                    It.IsAny<ContactsManger.Core.DTOs.PersonDTOs.PersonCompositeFilter>(), 1, It.IsAny<int>()))
+                .ReturnsAsync(new PagedResult<ContactsManger.Core.DTOs.PersonDTOs.PersonViewDTO>
+                {
+                    Items = new List<ContactsManger.Core.DTOs.PersonDTOs.PersonViewDTO>
+                    {
+                        new() { PersonId = mohamed, Name = "Mohamed Farouk" }
+                    },
+                    TotalCount = 1
+                });
+            _scoring.Setup(s => s.GetQueueAsync(It.IsAny<int>()))
+                .ReturnsAsync(new List<RelationshipHealthResponse>());
+            _outreach
+                .Setup(o => o.PreviewDraftAsync(
+                    mohamed,
+                    Entities.OutreachChannel.CallPrep,
+                    It.IsAny<string>(),
+                    It.IsAny<string?>()))
+                .ReturnsAsync(new ServiceContracts.DTOs.CopilotDTOs.DraftCommunicationResult
+                {
+                    Body = "Before: review the last call. During: ask about Riyadh. After: send a note.",
+                    ContextUsed = new List<string> { "last call 2026-08-06" }
+                });
+            _chat
+                .Text("""{"goal":"meeting","personRefs":["Mohamed Farouk"],"isExplicitInstruction":false,"needsClarification":false}""")
+                .ToolThenText(
+                    "planning",
+                    "PrepareCallBriefAsync",
+                    new KernelArguments
+                    {
+                        ["personId"] = mohamed.ToString(),
+                        ["intent"] = "call summary"
+                    },
+                    "Here is your call brief. Before: review the last call. During: ask about Riyadh. After: send a note.");
+
+            var response = await CreateAgent().ChatAsync(new AgentChatRequest
+            {
+                Message = "prep a call summary for Mohamed Farouk"
+            });
+
+            response.Text.Should().Contain("Before:");
+            response.Text.Should().NotContain("Give me a title and date");
+            _chat.LastToolResult.Should().Contain("Before:");
+            _outreach.Verify(o => o.PreviewDraftAsync(
+                mohamed,
+                Entities.OutreachChannel.CallPrep,
+                It.IsAny<string>(),
+                It.IsAny<string?>()), Times.Once);
+        }
+
+        [Fact]
+        public async Task BiggestClusterQuestion_UsesTheNetworkClusters_NotOrganizations()
+        {
+            var sara = Guid.NewGuid();
+            var omar = Guid.NewGuid();
+            var lina = Guid.NewGuid();
+            _network.Setup(n => n.GetGraphAsync()).ReturnsAsync(new NetworkGraphResponse
+            {
+                Nodes = new List<NetworkNodeResponse>
+                {
+                    new() { PersonId = sara, Name = "Sara" },
+                    new() { PersonId = omar, Name = "Omar" },
+                    new() { PersonId = lina, Name = "Lina" }
+                },
+                Clusters = new List<List<Guid>>
+                {
+                    new() { sara, omar },
+                    new() { lina }
+                }
+            });
+            _chat
+                .Text(AnswerRoute)
+                .ToolThenText(
+                    "network",
+                    "GetLargestClustersAsync",
+                    new KernelArguments { ["top"] = 5 },
+                    "Your biggest cluster has 2 people: Sara and Omar.");
+
+            var response = await CreateAgent().ChatAsync(new AgentChatRequest
+            {
+                Message = "what is the biggest cluster in my contacts?"
+            });
+
+            _chat.LastToolResult.Should().Contain("Sara");
+            _chat.LastToolResult.Should().Contain("Omar");
+            response.Text.Should().Contain("Sara");
         }
 
         private sealed class ScriptedKernelFactory : IKernelFactory

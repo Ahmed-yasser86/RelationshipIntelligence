@@ -761,6 +761,32 @@ namespace CRUDTests
             AssertWire(raw, """{"observed":false,"note":"Person not present in the network graph."}""");
         }
 
+        [Fact]
+        public async Task GetLargestClusters_WireFormat_LargestFirst()
+        {
+            var network = new Mock<INetworkAnalysisService>();
+            network.Setup(n => n.GetGraphAsync()).ReturnsAsync(new NetworkGraphResponse
+            {
+                Nodes = new List<NetworkNodeResponse>
+                {
+                    new() { PersonId = PersonA, Name = "Sara" },
+                    new() { PersonId = PersonB, Name = "Omar" },
+                    new() { PersonId = PersonC, Name = "Lina" }
+                },
+                Clusters = new List<List<Guid>>
+                {
+                    new() { PersonC },
+                    new() { PersonA, PersonB }
+                }
+            });
+
+            var raw = await new NetworkTools(network.Object).GetLargestClustersAsync(5);
+
+            AssertWire(raw, """
+                [{"size":2,"members":["Sara","Omar"]},{"size":1,"members":["Lina"]}]
+                """);
+        }
+
         // ---- review --------------------------------------------------------
 
         [Fact]

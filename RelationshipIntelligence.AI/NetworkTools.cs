@@ -1,5 +1,6 @@
 using Microsoft.SemanticKernel;
 using ServiceContracts;
+using System;
 using System.ComponentModel;
 using System.Linq;
 using System.Threading.Tasks;
@@ -38,6 +39,20 @@ namespace RelationshipIntelligence.AI
                     e.From == id.Value ? e.To : e.From,
                     names.TryGetValue(e.From == id.Value ? e.To : e.From, out var name) ? name : "Unnamed contact",
                     e.Reason))));
+        }
+
+        [KernelFunction, Description("List the largest contact clusters: connected groups of contacts linked by shared context (same circle, tag, or channel). Use for 'biggest cluster/group in my contacts' questions. Read-only.")]
+        public async Task<string> GetLargestClustersAsync(
+            [Description("How many clusters to return, biggest first (1-20).")] int top = 5)
+        {
+            var graph = await _network.GetGraphAsync();
+            var names = graph.Nodes.ToDictionary(n => n.PersonId, n => n.Name);
+            return ToolJson.Serialize(graph.Clusters
+                .OrderByDescending(c => c.Count)
+                .Take(Math.Clamp(top, 1, 20))
+                .Select(c => new ToolResults.Network.Cluster(
+                    c.Count,
+                    c.Select(id => names.TryGetValue(id, out var name) ? name : "Unnamed contact"))));
         }
     }
 }

@@ -112,6 +112,7 @@ namespace Servicess
                     Reason = e.Reason
                 }));
                 response.ClusterCount = analysis.Clusters.Count;
+                response.Clusters = analysis.Clusters.Select(c => c.ToList()).ToList();
 
                 return response;
             }

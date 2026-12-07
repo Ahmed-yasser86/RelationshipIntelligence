@@ -260,6 +260,9 @@ export function CopilotDrawer() {
         History: history,
       });
       setSessionId(answer.sessionId);
+      // A successful turn proves the provider works: drop the setup banner
+      // even if an earlier turn hit the not-configured 409.
+      setNeedsSetup(false);
       if (answer.workingState) setWorkingState(answer.workingState);
       setMessages((m) => [
         ...m,

@@ -217,6 +217,10 @@ namespace RelationshipIntelligence.AI
             internal sealed record Context(
                 NetworkNodeResponse Node,
                 IEnumerable<Neighbor> Neighbors);
+
+            internal sealed record Cluster(
+                int Size,
+                IEnumerable<string> Members);
         }
 
         internal static class Review

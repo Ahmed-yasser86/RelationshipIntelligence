@@ -21,7 +21,6 @@ namespace ContactsManager.API.Controllers
 {
     [EnableRateLimiting("Auth")]
     [ApiController]
-    [AllowAnonymous]
     public class AccountController : CustomWebController
     {
         private readonly UserManager<ApplicationUser> _userManager;
@@ -69,6 +68,7 @@ namespace ContactsManager.API.Controllers
         }
         [HttpPost]
 
+        [AllowAnonymous]
         [TypeFilter(typeof(ModelValidationActionFilter))]
         public async Task<IActionResult> PostLogin(LoginDTO loginDTO)
         {
@@ -90,6 +90,7 @@ namespace ContactsManager.API.Controllers
         /// controller's Auth policy; only works while the demo account exists.
         /// </summary>
         [HttpPost]
+        [AllowAnonymous]
         public async Task<IActionResult> PostDemoLogin()
         {
             var user = await _userManager.FindByEmailAsync(_demoEmail);
@@ -115,6 +116,7 @@ namespace ContactsManager.API.Controllers
         /// <param name="registerDTO">The registration details.</param>
         /// <returns>An object containing the JWT token and user info.</returns>
         [HttpPost]
+        [AllowAnonymous]
         [TypeFilter(typeof(ModelValidationActionFilter))]
         public async Task<IActionResult> PostRegister(RegisterDTO registerDTO)
         {

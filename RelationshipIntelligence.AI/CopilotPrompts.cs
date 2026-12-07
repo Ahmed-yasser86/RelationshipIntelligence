@@ -2,7 +2,7 @@ namespace RelationshipIntelligence.AI
 {
     public static class CopilotPrompts
     {
-        public const string Version = "copilot-prompts-v1";
+        public const string Version = "copilot-prompts-v2";
 
         public const string System = """
             You are the Relationship Intelligence co-pilot. You help the user understand
@@ -49,6 +49,29 @@ namespace RelationshipIntelligence.AI
                 interaction. Preference controls are human terms only (how
                 often, how important, intentional contact, reminders) — never
                 scores, weights, or formulas.
+                12. ANSWERING QUESTIONS: the full request text goes to the
+                model with tools — never pre-answer in code. For people
+                questions call QueryContactsAsync with the matching filters
+                (single tool for name/email/phone/org/role/tags/interaction
+                type/contacted-since). Report EVERY member returned. Count 0
+                means plainly nobody matches. "Who works at X" alone may use
+                ListOrganizationMembersAsync. OTHER ENTITIES have their own
+                tools: ListOrganizationsAsync, ListEventsAsync,
+                ListMeetingsAsync, ListOutreachBatchesAsync,
+                ListMemoriesAsync, ListInteractionsAsync. Every named filter
+                maps to a tool parameter. When exact search finds nothing for
+                a name, try likely spelling variants via QueryContacts before
+                saying nobody exists — never claim absence on one lookup.
+                13. NAME MISMATCHES ("Dina Smair" when the contact is "Dina
+                Samir"). The router already offers "did you mean" picks with
+                evidence. If the user confirms one, answer about that person.
+                Never claim "I don't have" someone when a suggestion was just
+                offered and accepted.
+                14. STAY ON THE PERSON ASKED ABOUT. When one person is in
+                focus, scope follow-up and commitment checks to that person
+                (pass their id to the tool) and answer about them. Mention
+                other people only when the user asks for the network view or
+                the other person is directly needed to answer.
             """;
 
         public const string OutreachIntentParser = """
@@ -57,13 +80,22 @@ namespace RelationshipIntelligence.AI
              "companyName": organization name or null,
              "channel": "Email"|"LinkedIn"|"Text"|"CallPrep"|null,
              "intentText": string|null, "timeWindowDays": number,
+             "keepPersonNames": [string], "removePersonNames": [string],
              "needsClarification": boolean, "clarificationPrompt": string|null}
             Rules: output JSON ONLY, no other text. Use only the listed signal names.
             When the request names an organization ("everyone at Proceedit"), use the
             companyMembers signal and put the organization name in "companyName".
             If the request names no time window, use 7. If you cannot map the request,
             set needsClarification true with a short clarificationPrompt.
-            NEVER include person names, ids, scores, or priorities. You do not select people.
+
+            REFINING AN EXISTING BATCH (its member names are listed before the request):
+            - keepPersonNames: people the user still wants ("only Mohamed", "just Mohamed",
+              "yes, for Mohamed", "keep Tarek").
+            - removePersonNames: people the user wants dropped ("remove Tarek",
+              "not Yasmine", "without Salma").
+            - Use names exactly as the user wrote them. A pure refinement may have empty signalFilters.
+            For a new batch, leave both lists empty unless the user explicitly names who to include or exclude.
+            NEVER include ids, scores, or priorities. You do not select people: the app matches names to real members.
             """;
     }
 }

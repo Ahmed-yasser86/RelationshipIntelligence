@@ -34,7 +34,7 @@ export function BriefingBlock() {
   useEffect(() => {
     if (briefing !== null) return;
     let cancelled = false;
-    (async () => {
+    void (async () => {
       try {
         const payload = await api.post<BriefingPayload>("/api/Copilot/PostBriefing", {});
         if (cancelled) return;
@@ -88,9 +88,12 @@ export function BriefingBlock() {
       <section aria-label="Briefing">
         <h2 className="mb-2 font-display text-xl font-semibold">Today&apos;s briefing</h2>
         <p className="text-sm text-muted-foreground">{error}</p>
-        <div className="mt-2">
+        <div className="mt-2 flex gap-2">
           <Button size="sm" variant="outline" onClick={() => void refresh()}>
             Retry
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => openCopilot()}>
+            Open co-pilot
           </Button>
         </div>
       </section>

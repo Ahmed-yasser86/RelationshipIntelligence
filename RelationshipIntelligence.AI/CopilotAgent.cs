@@ -1,75 +1,100 @@
-using Entities;
-using Microsoft.Extensions.Logging;
+﻿using Microsoft.Extensions.Logging;
 using Microsoft.SemanticKernel;
-using Microsoft.SemanticKernel.ChatCompletion;
-using Microsoft.SemanticKernel.Connectors.OpenAI;
-using Servicess;
 using ServiceContracts;
 using ServiceContracts.DTOs.AgentDTOs;
-using ServiceContracts.DTOs.CopilotDTOs;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text;
-using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace RelationshipIntelligence.AI
 {
+    /// <summary>
+    /// Orchestrates one co-pilot turn: session ownership and locking, kernel
+    /// composition, routing, and the final working state. Each lane lives in
+    /// its own collaborator.
+    /// </summary>
     public sealed class CopilotAgent : ICopilotAgent
     {
-        private const string GoalPrompt = """
-            Classify the user's relationship-assistant request. Respond with EXACTLY this JSON and nothing else:
-            {"goal":"greet|info|explain|explore|plan|act|multistep|meeting|unknown",
-             "personRefs":["names mentioned"],
-             "wantsAction":true|false,
-             "actionVerb":"log|create-event|create-goal|create-meeting|draft|approve|map|confirm|none",
-             "isExplicitInstruction":true|false,
-             "needsClarification":true|false,
-             "clarificationPrompt":"..."|null,
-             "switchDirection":true|false}
-            Rules: greet for hellos and capability questions. meeting for anything about an upcoming or past meeting. multistep for batch/outreach flows with several people. act for single explicit do-this requests. switchDirection true when the message abandons the current task described below. isExplicitInstruction true only when the message itself orders a concrete mutation ("log a call with Salma"). needsClarification true only when required information is missing (e.g. meeting with nobody named, action on nobody).
-            """;
-
-        private readonly KernelFactory _kernels;
+        private readonly IKernelFactory _kernels;
         private readonly IAgentSessionStore _sessions;
         private readonly ICurrentUserService _currentUser;
-        private readonly RelationshipQueryPlugin _query;
+        private readonly PeopleTools _peopleTools;
+        private readonly ScoringTools _scoringTools;
+        private readonly EventTools _eventTools;
+        private readonly MemoryTools _memoryTools;
+        private readonly MeetingTools _meetingTools;
+        private readonly InteractionTools _interactionTools;
+        private readonly OrganizationTools _organizationTools;
+        private readonly OutreachTools _outreachTools;
+        private readonly PreferenceTools _preferenceTools;
+        private readonly DigestTools _digestTools;
+        private readonly NetworkTools _networkTools;
+        private readonly ReviewTools _reviewTools;
         private readonly PlanningPlugin _planning;
         private readonly ActionPlugin _actions;
-        private readonly IRelationshipScoringService _scoring;
         private readonly IPersonGetterService _persons;
-        private readonly ICopilotService _copilot;
         private readonly IOutreachService _outreach;
-        private readonly IMeetingService _meetings;
-        private readonly ILogger<CopilotAgent> _logger;
+        private readonly KeyedAsyncLock _sessionLocks;
+        private readonly CopilotRouter _router;
+        private readonly CopilotPersonResolver _people;
+        private readonly CopilotConversationalFlow _conversation;
+        private readonly CopilotOutreachFlow _outreachFlow;
+        private readonly MutatingToolAuditFilter _mutationAudit;
 
         public CopilotAgent(
-            KernelFactory kernels,
+            IKernelFactory kernels,
             IAgentSessionStore sessions,
             ICurrentUserService currentUser,
-            RelationshipQueryPlugin query,
+            PeopleTools peopleTools,
+            ScoringTools scoringTools,
+            EventTools eventTools,
+            MemoryTools memoryTools,
+            MeetingTools meetingTools,
+            InteractionTools interactionTools,
+            OrganizationTools organizationTools,
+            OutreachTools outreachTools,
+            PreferenceTools preferenceTools,
+            DigestTools digestTools,
+            NetworkTools networkTools,
+            ReviewTools reviewTools,
             PlanningPlugin planning,
             ActionPlugin actions,
-            IRelationshipScoringService scoring,
             IPersonGetterService persons,
-            ICopilotService copilot,
             IOutreachService outreach,
-            IMeetingService meetings,
-            ILogger<CopilotAgent> logger)
+            KeyedAsyncLock sessionLocks,
+            CopilotRouter router,
+            CopilotPersonResolver people,
+            CopilotConversationalFlow conversation,
+            CopilotOutreachFlow outreachFlow,
+            MutatingToolAuditFilter mutationAudit)
         {
             _kernels = kernels;
             _sessions = sessions;
             _currentUser = currentUser;
-            _query = query;
+            _peopleTools = peopleTools;
+            _scoringTools = scoringTools;
+            _eventTools = eventTools;
+            _memoryTools = memoryTools;
+            _meetingTools = meetingTools;
+            _interactionTools = interactionTools;
+            _organizationTools = organizationTools;
+            _outreachTools = outreachTools;
+            _preferenceTools = preferenceTools;
+            _digestTools = digestTools;
+            _networkTools = networkTools;
+            _reviewTools = reviewTools;
             _planning = planning;
             _actions = actions;
-            _scoring = scoring;
             _persons = persons;
-            _copilot = copilot;
             _outreach = outreach;
-            _meetings = meetings;
-            _logger = logger;
+            _sessionLocks = sessionLocks;
+            _router = router;
+            _people = people;
+            _conversation = conversation;
+            _outreachFlow = outreachFlow;
+            _mutationAudit = mutationAudit;
         }
 
         private Guid OwnerId()
@@ -80,102 +105,60 @@ namespace RelationshipIntelligence.AI
             return id.Value;
         }
 
-        public async Task<AgentResponse> ChatAsync(AgentChatRequest request)
+        public async Task<AgentResponse> ChatAsync(AgentChatRequest request, CancellationToken cancellationToken = default)
         {
             if (request == null || string.IsNullOrWhiteSpace(request.Message))
                 throw new ArgumentException("Message is required.", nameof(request));
 
+            // Stop before touching session state, the model, or any provider
+            // setting when the client has already gone away.
+            cancellationToken.ThrowIfCancellationRequested();
+
             var ownerId = OwnerId();
             var session = await _sessions.GetOrCreateAsync(request.SessionId, ownerId);
+            // One message at a time per session: load → handle → save must not
+            // interleave with another request for the same conversation.
+            using var sessionLock = await _sessionLocks.AcquireAsync(
+                $"{ownerId:N}:{session.SessionId:N}", cancellationToken);
             AdoptAppContext(session, request.AppContext);
 
-            // A just-made disambiguation pick sets the focus; routing below
-            // then skips name extraction because the focus is already resolved.
-            AdoptPendingChoice(session, request.Message.Trim());
-
-            // One-word confirmations for a proposed log execute immediately;
-            // anything else that is not more detail releases the proposal so a
-            // later "yes" can never record something abandoned.
-            if (session.PendingLog != null)
-            {
-                var verdict = ClassifyLogReply(request.Message, session.PendingLog);
-                if (verdict == LogReply.Confirm)
-                {
-                    var pending = session.PendingLog;
-                    session.PendingLog = null;
-                    var response0 = new AgentResponse { SessionId = session.SessionId };
-                    try
-                    {
-                        var outcome = await _actions.LogInteractionAsync(
-                            pending.PersonId.ToString(), pending.Type, pending.Title, true);
-                        using var doc = JsonDocument.Parse(outcome);
-                        if (doc.RootElement.TryGetProperty("error", out _))
-                        {
-                            response0.Text = "I couldn't record that — " +
-                                (doc.RootElement.GetProperty("error").GetString() ?? "unknown validation problem.");
-                        }
-                        else
-                        {
-                            var who = await _persons.GetPersonByPersonId(pending.PersonId);
-                            response0.Text = $"Logged a {pending.Type} with {who?.Name ?? "your contact"}: \"{pending.Title}\".";
-                            response0.Actions.Add(new AgentAction { Kind = "open", Label = "Open relationship", Payload = pending.PersonId.ToString() });
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.LogWarning(ex, "Confirmed interaction log failed");
-                        response0.Text = "I couldn't record that. Nothing was saved — tell me again and I'll retry.";
-                    }
-                    await _sessions.SaveAsync(ownerId, session);
-                    response0.WorkingState = await WorkingStateAsync(session);
-                    return response0;
-                }
-                if (verdict == LogReply.Discard)
-                    session.PendingLog = null;
-                else if (verdict == LogReply.Detail)
-                {
-                    var person = await _persons.GetPersonByPersonId(session.PendingLog.PersonId);
-                    var updated = ProposeLog(session.PendingLog.PersonId, person?.Name ?? "contact", request.Message);
-                    if (updated != null)
-                        session.PendingLog = updated;
-                }
-                else
-                    session.PendingLog = null;
-            }
+            // A just-made disambiguation pick sets the focus; the agent turn
+            // below then answers with the focus already resolved.
+            var adoptedChoice = AdoptPendingChoice(session, request.Message.Trim());
 
             var kernel = await _kernels.CreateAsync();
-            kernel.Plugins.AddFromObject(_query, "relationships");
+            kernel.Plugins.AddFromObject(_peopleTools, "people");
+            kernel.Plugins.AddFromObject(_scoringTools, "scoring");
+            kernel.Plugins.AddFromObject(_eventTools, "events");
+            kernel.Plugins.AddFromObject(_memoryTools, "memory");
+            kernel.Plugins.AddFromObject(_meetingTools, "meetings");
+            kernel.Plugins.AddFromObject(_interactionTools, "interactions");
+            kernel.Plugins.AddFromObject(_organizationTools, "organizations");
+            kernel.Plugins.AddFromObject(_outreachTools, "outreach");
+            kernel.Plugins.AddFromObject(_preferenceTools, "preferences");
+            kernel.Plugins.AddFromObject(_digestTools, "digest");
+            kernel.Plugins.AddFromObject(_networkTools, "network");
+            kernel.Plugins.AddFromObject(_reviewTools, "review");
             kernel.Plugins.AddFromObject(_planning, "planning");
             kernel.Plugins.AddFromObject(_actions, "actions");
+            kernel.FunctionInvocationFilters.Add(_mutationAudit);
 
-            var goal = await ClassifyAsync(kernel, session, request);
-            // The classifier is advisory: greet/act/meeting/multistep route as
-            // classified, but any other label with strong flow verbs still
-            // reaches its flow instead of dissolving into chat.
-            if (!string.Equals(goal.Goal, "greet", StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(goal.Goal, "act", StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(goal.Goal, "meeting", StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(goal.Goal, "multistep", StringComparison.OrdinalIgnoreCase))
+            // One LLM call routes; a second LLM call (with tools) answers.
+            // No keyword/regex routing anywhere in the chat path: every
+            // capability the chat offers is an agent tool, and the model
+            // picks the tool — including mention resolution below.
+            var goal = await _router.ClassifyAsync(kernel, session, request, cancellationToken);
+            // A focus from an earlier turn must not leak into a new topic:
+            // the router says whether this message still refers to that
+            // person. An explicit pick or app context for THIS message wins.
+            var explicitFocus = adoptedChoice || request.AppContext?.PersonId != null;
+            if (!explicitFocus && session.PersonId != null && !goal.KeepFocus)
+                session.PersonId = null;
+            var response = new AgentResponse
             {
-                var fallback = FallbackGoal(request.Message, session.BatchId != null);
-                if (!string.Equals(fallback, "unknown", StringComparison.OrdinalIgnoreCase))
-                    goal.Goal = fallback;
-            }
-            // A lone batch verb ("approve", "continue") inside an open batch is
-            // a refinement, not a cold action: never bounce it to confirmation.
-            if (session.BatchId != null && string.Equals(goal.Goal, "act", StringComparison.OrdinalIgnoreCase) &&
-                !goal.IsExplicitInstruction && IsBatchVerb(request.Message))
-                goal.Goal = "multistep";
-            var response = new AgentResponse { SessionId = session.SessionId };
-
-            if (goal.SwitchDirection && session.CurrentTask != null)
-            {
-                response.Text += $"Switching from {DescribeTask(session)} to your new request. Anything not yet approved stays undone. ";
-                session.CurrentTask = null;
-                session.PendingApprovals.Clear();
-                session.BatchId = null;
-                session.SelectedPersonIds.Clear();
-            }
+                SessionId = session.SessionId,
+                PromptVersion = CopilotPrompts.Version
+            };
 
             switch (goal.Goal)
             {
@@ -184,22 +167,38 @@ namespace RelationshipIntelligence.AI
                     response.Actions.Add(new AgentAction { Kind = "ask", Label = "Who needs attention?" });
                     break;
                 case "meeting":
-                    await HandleMeetingAsync(kernel, session, request, goal, response);
+                    await HandleMeetingAsync(kernel, session, request, goal, response, cancellationToken);
                     break;
-                case "multistep":
-                    await HandleOutreachFlowAsync(kernel, session, request, goal, response);
+                case "outreach":
+                    await _outreachFlow.HandleAsync(kernel, session, request, response, cancellationToken);
                     break;
                 case "act":
-                    await HandleActionAsync(session, request, goal, response);
+                    await HandleActionAsync(kernel, session, request, goal, response, cancellationToken);
                     break;
                 default:
-                    await HandleConversationalAsync(kernel, session, request, goal, response);
+                    await _conversation.HandleAsync(kernel, session, request, response, cancellationToken);
                     break;
             }
 
             await _sessions.SaveAsync(ownerId, session);
             response.WorkingState = await WorkingStateAsync(session);
+            FinalizeAnswer(response);
             return response;
+        }
+
+        /// <summary>
+        /// Completes the structured-answer contract for every lane: the text
+        /// the user sees is the answer, and the kind reflects what the turn
+        /// produced. Claims, follow-up, and limitations come from the parser.
+        /// </summary>
+        private static void FinalizeAnswer(AgentResponse response)
+        {
+            response.Answer.Text = response.Text;
+            response.Answer.Kind = response.NeedsInput != null
+                ? "clarification"
+                : response.Actions.Any(a => a.Kind is "log" or "prepare-meeting" or "approve-batch")
+                    ? "action"
+                    : "answer";
         }
 
         private static void AdoptAppContext(AgentSession session, AgentAppContext context)
@@ -215,207 +214,6 @@ namespace RelationshipIntelligence.AI
                 session.MeetingId = context.MeetingId;
             if (context.BatchId != null && session.BatchId == null)
                 session.BatchId = context.BatchId;
-        }
-
-        private static string DescribeTask(AgentSession session) =>
-            string.IsNullOrWhiteSpace(session.CurrentTask) ? "the previous task" : session.CurrentTask;
-
-        private enum LogReply { Confirm, Discard, Detail, Other }
-
-        private static LogReply ClassifyLogReply(string message, PendingLogProposal _)
-        {
-            var lower = message.ToLowerInvariant();
-            if (lower.Contains("forget") || lower.Contains("no ") || lower == "no" ||
-                lower.Contains("cancel") || lower.Contains("never mind") || lower.Contains("drop it"))
-                return LogReply.Discard;
-            if (System.Text.RegularExpressions.Regex.IsMatch(lower,
-                @"\b(yes|yeah|yep|confirm|do it|record it|log it|ok|okay|sure|please do|go ahead)\b"))
-                return LogReply.Confirm;
-            if (lower.Contains("title") || lower.Contains("call") || lower.Contains("email") ||
-                lower.Contains("meeting") || lower.Contains("message") || lower.Contains("text") ||
-                lower.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries).Length > 3)
-                return LogReply.Detail;
-            return LogReply.Other;
-        }
-
-        /// <summary>
-        /// Builds a concrete log proposal from the user's own words: detects
-        /// the type and shapes the rest into a title. Returns null when there
-        /// is not enough to propose, in which case the agent asks once.
-        /// </summary>
-        private static PendingLogProposal? ProposeLog(Guid personId, string name, string message)
-        {
-            var lower = message.ToLowerInvariant();
-            string? type = null;
-            if (lower.Contains("call") || lower.Contains("phone") || lower.Contains("rang") ||
-                lower.Contains("called") || lower.Contains("spoke") || lower.Contains("talked"))
-                type = "Call";
-            else if (lower.Contains("email") || lower.Contains("e-mail") || lower.Contains("mailed"))
-                type = "Email";
-            else if (lower.Contains("meeting") || lower.Contains("met with") || lower.Contains("sat down"))
-                type = "Meeting";
-            else if (lower.Contains("message") || lower.Contains("text") || lower.Contains("whatsapp") ||
-                lower.Contains("sms") || lower.Contains("chatted") || lower.Contains("chat"))
-                type = "Message";
-            if (type == null)
-                return null;
-
-            // Cut the intent preamble through the person's name: everything
-            // before it is instruction ("log an interaction for Salma"),
-            // everything after is the content to record.
-            var title = message.Trim();
-            var nameIdx = title.IndexOf(name, StringComparison.OrdinalIgnoreCase);
-            if (!string.IsNullOrWhiteSpace(name) && nameIdx >= 0)
-                title = title[(nameIdx + name.Length)..];
-            else
-                title = System.Text.RegularExpressions.Regex.Replace(title,
-                    @"^(please\s+)?(log|add|record)\s+(a\s+|an\s+|this\s+|that\s+)?", "",
-                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-            foreach (var filler in new[] { type, "about", "that", "for me", "with me", "please", "today's", "today", "yesterday" })
-            {
-                if (string.IsNullOrWhiteSpace(filler))
-                    continue;
-                title = System.Text.RegularExpressions.Regex.Replace(title,
-                    @"\b" + System.Text.RegularExpressions.Regex.Escape(filler.Trim()) + @"\b", "",
-                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-            }
-            title = System.Text.RegularExpressions.Regex.Replace(title.Trim(), @"\s+", " ").Trim(' ', ',', '.', '!', '?', '"', '\'');
-            title = System.Text.RegularExpressions.Regex.Replace(title, @"\s+(in|on|at|for|with|to|of)$", "",
-                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-            if (title.Length == 0)
-                return null;
-            if (title.Length > 100)
-                title = title[..100].Trim();
-            return new PendingLogProposal { PersonId = personId, Type = type, Title = title };
-        }
-
-        private static string FallbackGoal(string message, bool batchActive = false)
-        {
-            var lower = message.ToLowerInvariant();
-            if (lower.Contains("meeting") && (lower.Contains("prepare") || lower.Contains("tomorrow") || lower.Contains("plan")))
-                return "meeting";
-            if (lower.Contains("prepare") || lower.Contains("draft") || lower.Contains("outreach") ||
-                lower.Contains("reconnect") || lower.Contains("follow up with") || lower.Contains("contact them") ||
-                ((lower.Contains("message") || lower.Contains("email") || lower.Contains("batch")) &&
-                 (lower.Contains("everyone") || lower.Contains("all") || lower.Contains("week") || lower.Contains("neglect"))))
-                return "multistep";
-            // Mid-flow refinements ("use LinkedIn", "approve", "continue")
-            // belong to the open batch even when the classifier abstains.
-            if (batchActive && (lower.Contains("linkedin") || lower.Contains("channel") ||
-                lower.Contains("approve") || lower.Contains("continue") || lower.Contains("remove") ||
-                lower.Contains("generate") || lower.Contains("settings")))
-                return "multistep";
-            return "unknown";
-        }
-
-        private static bool IsBatchVerb(string message)
-        {
-            var lower = message.ToLowerInvariant();
-            return lower.Contains("approve") || lower.Contains("continue") || lower.Contains("generate") ||
-                lower.Contains("prepare") || lower.Contains("channel") || lower.Contains("remove") ||
-                lower.Contains("settings") || lower.Contains("draft") || lower.Contains("linkedin") ||
-                lower.Contains("email") || lower.Contains("text message") || lower.Contains("call prep");
-        }
-
-        private sealed class GoalClassification
-        {
-            public string Goal { get; set; } = "unknown";
-            public List<string> PersonRefs { get; set; } = new();
-            public bool WantsAction { get; set; }
-            public string ActionVerb { get; set; } = "none";
-            public bool IsExplicitInstruction { get; set; }
-            public bool NeedsClarification { get; set; }
-            public string? ClarificationPrompt { get; set; }
-            public bool SwitchDirection { get; set; }
-        }
-
-        private async Task<GoalClassification> ClassifyAsync(Kernel kernel, AgentSession session, AgentChatRequest request)
-        {
-            var chat = kernel.GetRequiredService<IChatCompletionService>();
-            var history = new ChatHistory(GoalPrompt);
-            history.AddUserMessage(
-                $"Current task: {session.CurrentTask ?? "none"}. " +
-                $"Known person in focus: {(session.PersonId == null ? "none" : session.PersonId.ToString())}. " +
-                $"Recent turns: {string.Join(" | ", (request.History ?? new List<ChatTurnDto>()).TakeLast(4).Select(t => $"{t.Role}: {t.Text}"))}\n" +
-                $"Message: {request.Message.Trim()}");
-            try
-            {
-                var result = await chat.GetChatMessageContentAsync(history, new OpenAIPromptExecutionSettings
-                {
-                    Temperature = 0,
-                    MaxTokens = 400
-                }, kernel);
-                var json = ExtractJson((result.Content ?? string.Empty).Trim());
-                var parsed = JsonSerializer.Deserialize<GoalClassification>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-                if (parsed != null && !string.IsNullOrWhiteSpace(parsed.Goal))
-                    return parsed;
-            }
-            catch (CopilotNotConfiguredException) { throw; }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Goal classification fell back to conversational handling");
-            }
-            return new GoalClassification { Goal = "unknown" };
-        }
-
-        private static string ExtractJson(string content)
-        {
-            var start = content.IndexOf('{');
-            var end = content.LastIndexOf('}');
-            if (start < 0 || end <= start)
-                throw new CopilotUnavailableException("The assistant returned an unparseable classification.");
-            return content.Substring(start, end - start + 1);
-        }
-
-        private async Task<Guid?> ResolvePersonAsync(string name)
-        {
-            var raw = await _query.SearchPeopleAsync(name);
-            try
-            {
-                using var doc = JsonDocument.Parse(raw);
-                if (doc.RootElement.ValueKind != JsonValueKind.Array || doc.RootElement.GetArrayLength() == 0)
-                    return null;
-                if (doc.RootElement.GetArrayLength() > 1)
-                    return null;
-                var id = doc.RootElement[0].GetProperty("personId").GetGuid();
-                return id;
-            }
-            catch (JsonException)
-            {
-                return null;
-            }
-        }
-
-        private async Task<List<(Guid Id, string Name)>> ResolveCandidatesAsync(string name)
-        {
-            return (await ResolveDetailedCandidatesAsync(name))
-                .Select(c => (c.Id, c.Name)).ToList();
-        }
-
-        private async Task<List<(Guid Id, string Name, string? Org, string? Role)>> ResolveDetailedCandidatesAsync(string name)
-        {
-            var raw = await _query.SearchPeopleAsync(name);
-            var result = new List<(Guid, string, string?, string?)>();
-            try
-            {
-                using var doc = JsonDocument.Parse(raw);
-                if (doc.RootElement.ValueKind != JsonValueKind.Array)
-                    return result;
-                foreach (var el in doc.RootElement.EnumerateArray().Take(5))
-                {
-                    if (!el.TryGetProperty("personId", out var idProp) || !el.TryGetProperty("name", out var nameProp))
-                        continue;
-                    string? org = null;
-                    string? role = null;
-                    if (el.TryGetProperty("organizations", out var orgs) && orgs.ValueKind == JsonValueKind.Array)
-                        org = orgs.EnumerateArray().Select(e => e.GetString()).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s));
-                    if (el.TryGetProperty("roles", out var roles) && roles.ValueKind == JsonValueKind.Array)
-                        role = roles.EnumerateArray().Select(e => e.GetString()).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s));
-                    result.Add((idProp.GetGuid(), nameProp.GetString() ?? "?", org, role));
-                }
-            }
-            catch (JsonException) { }
-            return result;
         }
 
         /// <summary>
@@ -439,155 +237,7 @@ namespace RelationshipIntelligence.AI
             return true;
         }
 
-        private async Task HandleConversationalAsync(Kernel kernel, AgentSession session, AgentChatRequest request, GoalClassification goal, AgentResponse response)
-        {
-            if (session.PersonId == null)
-            {
-                var candidate = PersonNameExtractor.ExtractUnknownName(request.Message.Trim());
-                if (candidate != null)
-                {
-                    var matches = await ResolveDetailedCandidatesAsync(candidate);
-                    if (matches.Count == 0)
-                    {
-                        response.Text += $"I don't have a contact matching \"{candidate}\". I can only reason about people in your network — want to add them first, or ask about someone else?";
-                        return;
-                    }
-                    if (matches.Count > 1)
-                    {
-                        var choices = PersonChoiceLabels.Build(matches);
-                        session.PendingCandidates.Clear();
-                        session.PendingCandidates.AddRange(choices.Select(c =>
-                            new AgentCandidateOption { PersonId = c.Id, Label = c.Label }));
-                        response.Text += $"I found several people matching \"{candidate}\". Which one do you mean?";
-                        response.NeedsInput = new AgentClarification { Prompt = "Which person?", Options = choices.Select(c => c.Label).ToList() };
-                        return;
-                    }
-                    session.PersonId = matches[0].Id;
-                }
-            }
-            if (goal.PersonRefs.Count > 0 && session.PersonId == null)
-            {
-                var candidates = await ResolveDetailedCandidatesAsync(goal.PersonRefs[0]);
-                if (candidates.Count == 0)
-                {
-                    response.Text += $"I don't have a contact matching \"{goal.PersonRefs[0]}\". I can only reason about people in your network — want to add them first, or ask about someone else?";
-                    return;
-                }
-                if (candidates.Count > 1)
-                {
-                    var choices = PersonChoiceLabels.Build(candidates);
-                    session.PendingCandidates.Clear();
-                    session.PendingCandidates.AddRange(choices.Select(c =>
-                        new AgentCandidateOption { PersonId = c.Id, Label = c.Label }));
-                    response.Text += $"I found several people matching \"{goal.PersonRefs[0]}\". Which one do you mean?";
-                    response.NeedsInput = new AgentClarification
-                    {
-                        Prompt = "Which person?",
-                        Options = choices.Select(c => c.Label).ToList()
-                    };
-                    session.PendingApprovals.Add("person:" + goal.PersonRefs[0]);
-                    return;
-                }
-                session.PersonId = candidates[0].Id;
-            }
-
-            var chat = kernel.GetRequiredService<IChatCompletionService>();
-            var history = new ChatHistory(CopilotPrompts.System);
-            foreach (var turn in (request.History ?? new List<ChatTurnDto>()).TakeLast(8))
-            {
-                if (string.Equals(turn.Role, "assistant", StringComparison.OrdinalIgnoreCase))
-                    history.AddAssistantMessage(turn.Text);
-                else
-                    history.AddUserMessage(turn.Text);
-            }
-            var focus = session.PersonId == null
-                ? "No person in focus."
-                : $"Person in focus: {session.PersonId}. Prefer tools for this person before answering.";
-            history.AddUserMessage(focus + "\nUser: " + request.Message.Trim());
-
-            string text;
-            try
-            {
-                var result = await chat.GetChatMessageContentAsync(history, new OpenAIPromptExecutionSettings
-                {
-                    FunctionChoiceBehavior = FunctionChoiceBehavior.Auto(),
-                    Temperature = 0.3,
-                    MaxTokens = 1200
-                }, kernel);
-                text = (result.Content ?? string.Empty).Trim();
-            }
-            catch (CopilotNotConfiguredException) { throw; }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Agent conversational call failed");
-                throw CopilotErrors.FromModelFailure(ex);
-            }
-
-            if (string.IsNullOrWhiteSpace(text))
-                throw new CopilotUnavailableException("The assistant returned an empty answer.");
-
-            response.Text += text;
-            if (session.PersonId != null)
-            {
-                var person = await _persons.GetPersonByPersonId(session.PersonId);
-                response.Citations.Add(new CopilotCitation { Kind = "person", Id = session.PersonId, Label = person?.Name ?? "contact" });
-                // Deterministic evidence behind the answer: canonical state for
-                // the person in focus, so the drawer always has something to show.
-                try
-                {
-                    var queue = await _scoring.GetQueueAsync(200);
-                    var state = queue.FirstOrDefault(q => q.PersonId == session.PersonId);
-                    response.Evidence.Add(new AgentEvidence
-                    {
-                        Title = person?.Name ?? "contact",
-                        Detail = state == null
-                            ? "No ranked state — too little history to score."
-                            : $"Band {state.Band}, urgency {Math.Round(state.UrgencyScore)}, " +
-                              $"{state.InteractionCount} interactions" +
-                              (state.LastContactAtUtc == null ? ", no contact recorded."
-                              : $", quiet {TieDecayModel.SilenceDays(state.LastContactAtUtc, DateTime.UtcNow)}d."),
-                        Kind = "derived",
-                        RefId = session.PersonId,
-                        RefKind = "person"
-                    });
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogDebug(ex, "Evidence enrichment skipped for person {PersonId}", session.PersonId);
-                }
-                response.Actions.Add(new AgentAction { Kind = "open", Label = "Open relationship", Payload = session.PersonId.ToString() });
-                response.Actions.Add(new AgentAction { Kind = "log", Label = "Log interaction", Payload = session.PersonId.ToString() });
-                response.Actions.Add(new AgentAction { Kind = "explain", Label = "Explain score", Payload = session.PersonId.ToString() });
-            }
-            else
-            {
-                // Queue-level evidence for unfocused answers so "Why?" always
-                // has something truthful to open.
-                try
-                {
-                    var queue = await _scoring.GetQueueAsync(3);
-                    foreach (var q in queue)
-                    {
-                        response.Evidence.Add(new AgentEvidence
-                        {
-                            Title = q.Name,
-                            Detail = $"Band {q.Band}, urgency {Math.Round(q.UrgencyScore)}, {q.InteractionCount} interactions.",
-                            Kind = "derived",
-                            RefId = q.PersonId,
-                            RefKind = "person"
-                        });
-                        response.Citations.Add(new CopilotCitation { Kind = "person", Id = q.PersonId, Label = q.Name });
-                    }
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogDebug(ex, "Queue evidence enrichment skipped.");
-                }
-                response.Actions.Add(new AgentAction { Kind = "open-queue", Label = "Open attention queue" });
-            }
-        }
-
-        private async Task HandleActionAsync(AgentSession session, AgentChatRequest request, GoalClassification goal, AgentResponse response)
+        private async Task HandleActionAsync(Kernel kernel, AgentSession session, AgentChatRequest request, GoalClassification goal, AgentResponse response, CancellationToken cancellationToken)
         {
             if (!goal.IsExplicitInstruction)
             {
@@ -602,240 +252,70 @@ namespace RelationshipIntelligence.AI
 
             if (session.PersonId == null && goal.PersonRefs.Count > 0)
             {
-                var resolved = await ResolvePersonAsync(goal.PersonRefs[0]);
-                if (resolved == null)
-                {
-                    var candidates = await ResolveCandidatesAsync(goal.PersonRefs[0]);
-                    if (candidates.Count == 0)
-                    {
-                        response.Text += $"I don't have a contact matching \"{goal.PersonRefs[0]}\", so I did nothing.";
-                        return;
-                    }
-                    response.Text += $"Several people match \"{goal.PersonRefs[0]}\". Which one?";
-                    response.NeedsInput = new AgentClarification { Prompt = "Which person?", Options = candidates.Select(c => c.Name).ToList() };
-                    return;
-                }
-                session.PersonId = resolved;
+                var candidates = await _people.ResolveCandidatesAsync(goal.PersonRefs[0]);
+                if (candidates.Count == 1)
+                    session.PersonId = candidates[0].Id;
+                // Zero or several: do NOT answer "I don't have" or "which
+                // one" here — the agent turn below resolves via QueryContacts
+                // (with spelling variants) and asks itself when ambiguous.
             }
 
-            if (session.PersonId == null)
-            {
-                response.Text += "I need to know who this is about first.";
-                response.NeedsInput = new AgentClarification { Prompt = "Which person?", Options = new List<string>() };
-                return;
-            }
-
-            var person = await _persons.GetPersonByPersonId(session.PersonId);
+            var person = session.PersonId == null
+                ? null
+                : await _persons.GetPersonByPersonId(session.PersonId);
             var name = person?.Name ?? "contact";
-            switch (goal.ActionVerb)
-            {
-                case "log":
-                    var proposal = ProposeLog(session.PersonId.Value, name, request.Message);
-                    if (proposal != null)
-                    {
-                        session.PendingLog = proposal;
-                        response.Text += $"I'll log a {proposal.Type} with {name} titled \"{proposal.Title}\". Say yes and I'll record it.";
-                        response.NeedsInput = new AgentClarification
-                        {
-                            Prompt = "Record this interaction?",
-                            Options = new List<string> { "Yes, log it", "No, forget it" }
-                        };
-                    }
-                    else
-                    {
-                        response.Text += $"Ready to log an interaction with {name}. Tell me the type and what it was about — for example \"log a call about the proposal\" — and I'll record it.";
-                    }
-                    response.Actions.Add(new AgentAction { Kind = "log", Label = $"Log interaction with {name}", Payload = session.PersonId.ToString() });
-                    break;
-                case "create-event":
-                    response.Text += $"What should I record for {name} — the occasion, the date, and whether it repeats yearly?";
-                    session.PendingApprovals.Add("event:" + session.PersonId);
-                    break;
-                case "create-goal":
-                    response.Text += $"What goal should I set for your relationship with {name}?";
-                    session.PendingApprovals.Add("goal:" + session.PersonId);
-                    break;
-                default:
-                    response.Text += $"Tell me exactly what to do for {name}, and I'll do it once you confirm.";
-                    break;
-            }
+            // No keyword parsing: hand the full request to the agent turn
+            // with tools. The model resolves the person via QueryContacts,
+            // proposes the concrete mutation, and executes only the
+            // confirmation-gated action tools.
+            await _conversation.HandleAsync(kernel, session, request, response, cancellationToken);
+            if (session.PersonId != null)
+                response.Actions.Add(new AgentAction { Kind = "log", Label = $"Log interaction with {name}", Payload = session.PersonId.ToString() });
         }
 
-        private async Task HandleMeetingAsync(Kernel kernel, AgentSession session, AgentChatRequest request, GoalClassification goal, AgentResponse response)
+        private async Task HandleMeetingAsync(Kernel kernel, AgentSession session, AgentChatRequest request, GoalClassification goal, AgentResponse response, CancellationToken cancellationToken)
         {
             if (session.MeetingId == null)
             {
                 if (goal.PersonRefs.Count == 0)
                 {
-                    response.Text += "Who are you meeting? Give me names and I'll map them to your contacts — I won't invent participants.";
-                    response.NeedsInput = new AgentClarification { Prompt = "Who are you meeting?", Options = new List<string>() };
+                    response.Text += "Who is the call or meeting with? Give me a name and I'll map it to your contacts.";
+                    response.NeedsInput = new AgentClarification { Prompt = "Who is the call or meeting with?", Options = new List<string>() };
                     session.CurrentTask = "meeting-prep";
                     return;
                 }
 
-                var mapped = new List<string>();
-                var missing = new List<string>();
+                // Resolve each named participant via the same QueryContacts
+                // path the agent uses (exact + spelling variants inside the
+                // tool chain). Only the unambiguous single-match fast path
+                // stays here; zero/multi matches defer to the agent turn,
+                // which disambiguates with evidence instead of dead-ending.
+                var mapped = new List<Guid>();
                 foreach (var name in goal.PersonRefs.Distinct(StringComparer.OrdinalIgnoreCase).Take(10))
                 {
-                    var candidates = await ResolveCandidatesAsync(name);
-                    if (candidates.Count == 1) mapped.Add(name);
-                    else missing.Add(name);
-                }
-                if (missing.Count > 0)
-                {
-                    response.Text += missing.Count == goal.PersonRefs.Distinct(StringComparer.OrdinalIgnoreCase).Count()
-                        ? $"I couldn't match {string.Join(", ", missing)} to anyone in your network. Check the spelling, or add them as contacts first."
-                        : $"I matched {string.Join(", ", mapped)} but not {string.Join(", ", missing)}. Who did you mean by {string.Join(", ", missing)}?";
-                    if (missing.Count < goal.PersonRefs.Distinct(StringComparer.OrdinalIgnoreCase).Count())
-                        response.NeedsInput = new AgentClarification { Prompt = "Who did you mean?", Options = new List<string>() };
-                    session.CurrentTask = "meeting-prep";
-                    return;
+                    var candidates = await _people.ResolveCandidatesAsync(name);
+                    if (candidates.Count != 1)
+                    {
+                        await _conversation.HandleAsync(kernel, session, request, response, cancellationToken);
+                        return;
+                    }
+                    mapped.Add(candidates[0].Id);
                 }
 
-                response.Text += $"I can prepare for a meeting with {string.Join(", ", mapped)}. Give me a title and date — for example \"Partnership review tomorrow at 10\" — and I'll create the preparation.";
                 session.CurrentTask = "meeting-prep";
-                session.PendingApprovals.Add("meeting-participants:" + string.Join(",", mapped));
-                response.Actions.Add(new AgentAction { Kind = "prepare-meeting", Label = "Start meeting preparation", Payload = string.Join(",", mapped) });
-                return;
-            }
-
-            await HandleConversationalAsync(kernel, session, request, goal, response);
-        }
-
-        private async Task HandleOutreachFlowAsync(Kernel kernel, AgentSession session, AgentChatRequest request, GoalClassification goal, AgentResponse response)
-        {
-            var message = request.Message.Trim();
-
-            if (session.BatchId == null)
-            {
-                var parsed = await _copilot.ParseOutreachIntentAsync(message);
-                if (parsed.NeedsClarification)
-                {
-                    response.Text += parsed.ClarificationPrompt ?? "Tell me who you want to reach.";
-                    response.NeedsInput = new AgentClarification { Prompt = "Who should be included?", Options = new List<string>() };
-                    session.CurrentTask = "outreach";
-                    return;
-                }
-
-                ServiceContracts.DTOs.OutreachDTOs.OutreachBatchResponse batch;
-                try
-                {
-                    batch = await _outreach.BuildFromSignalsAsync(new ServiceContracts.DTOs.OutreachDTOs.BuildBatchFromSignalsRequest
-                    {
-                        SignalFilters = parsed.SignalFilters,
-                        TimeWindowDays = parsed.TimeWindowDays,
-                        MaxMembers = 12,
-                        Intent = string.IsNullOrWhiteSpace(parsed.IntentText) ? "Reconnect" : parsed.IntentText,
-                        CompanyName = parsed.CompanyName
-                    });
-                }
-                catch (ArgumentException ex)
-                {
-                    response.Text += ex.Message;
-                    return;
-                }
-                session.BatchId = batch.OutreachBatchId;
-                session.CurrentTask = "outreach";
                 session.SelectedPersonIds.Clear();
-                session.SelectedPersonIds.AddRange(batch.Members.Where(m => !m.Excluded).Select(m => m.PersonId));
+                session.SelectedPersonIds.AddRange(mapped);
+                if (mapped.Count == 1)
+                    session.PersonId = mapped[0];
 
-                if (batch.Members.Count == 0)
-                {
-                    response.Text += "No one currently matches those signals. Try a wider window or different signals.";
-                    return;
-                }
-
-                response.Text += $"I found {batch.Members.Count} people worth considering: " +
-                    string.Join("; ", batch.Members.Take(5).Select(m => $"{m.PersonName} — {m.Reason}")) +
-                    (batch.Members.Count > 5 ? $", and {batch.Members.Count - 5} more." : ".") +
-                    " Tell me who to remove, or say continue to set up the message.";
-                foreach (var member in batch.Members.Take(8))
-                    response.Citations.Add(new CopilotCitation { Kind = "person", Id = member.PersonId, Label = member.PersonName ?? "contact" });
-                response.Actions.Add(new AgentAction { Kind = "open-batch", Label = "Review in outreach", Payload = batch.OutreachBatchId.ToString() });
+                // The agent turn decides what the user actually wants: a call
+                // brief (planning.PrepareCallBriefAsync), a meeting draft, or
+                // a log. Never force a title/date the user did not ask for.
+                await _conversation.HandleAsync(kernel, session, request, response, cancellationToken);
                 return;
             }
 
-            var batchState = await _outreach.GetAsync(session.BatchId.Value);
-
-            if (message.Contains("approve", StringComparison.OrdinalIgnoreCase))
-            {
-                var reviewable = batchState.Drafts.Where(d => d.Status == Entities.DraftStatus.Draft || d.Status == Entities.DraftStatus.Edited).ToList();
-                if (reviewable.Count == 0)
-                {
-                    response.Text += "There is nothing ready to approve. Generate drafts first, review them, then approve.";
-                    return;
-                }
-                response.Text += $"Ready to approve {reviewable.Count} draft(s): " +
-                    string.Join("; ", reviewable.Take(5).Select(d => $"{d.PersonName} via {d.Channel}")) +
-                    ". Approving marks them reviewed — nothing sends by itself. Say \"approve now\" to confirm.";
-                session.PendingApprovals.Add("approve-batch:" + batchState.OutreachBatchId);
-                response.Actions.Add(new AgentAction { Kind = "approve-batch", Label = $"Approve {reviewable.Count} drafts", Payload = batchState.OutreachBatchId.ToString() });
-                return;
-            }
-
-            if (message.Contains("approve now", StringComparison.OrdinalIgnoreCase)
-                && session.PendingApprovals.Any(p => p.StartsWith("approve-batch:")))
-            {
-                var approved = await _outreach.ApproveAsync(batchState.OutreachBatchId, null);
-                session.PendingApprovals.RemoveAll(p => p.StartsWith("approve-batch:"));
-                response.Text += $"Approved {approved.Drafts.Count(d => d.Status == Entities.DraftStatus.Approved)} draft(s). Nothing was sent — log each conversation as an interaction when it happens so the relationship learns from it.";
-                return;
-            }
-
-            if (message.Contains("prepare", StringComparison.OrdinalIgnoreCase) || message.Contains("draft", StringComparison.OrdinalIgnoreCase))
-            {
-                var withDrafts = await _outreach.GenerateDraftsAsync(batchState.OutreachBatchId);
-                response.Text += $"Prepared {withDrafts.Drafts.Count} personalized draft(s), each grounded in that person's context. Review them here or open the batch to edit, regenerate, or approve individually.";
-                foreach (var draft in withDrafts.Drafts.Take(5))
-                    response.Evidence.Add(new AgentEvidence
-                    {
-                        Title = $"Draft for {draft.PersonName}",
-                        Detail = (draft.Body ?? string.Empty).Length > 220 ? draft.Body.Substring(0, 220) + "…" : draft.Body ?? string.Empty,
-                        Kind = "suggested",
-                        RefId = draft.CommunicationDraftId,
-                        RefKind = "draft"
-                    });
-                response.Actions.Add(new AgentAction { Kind = "open-batch", Label = "Review drafts", Payload = batchState.OutreachBatchId.ToString() });
-                return;
-            }
-
-            var channel = DetectChannel(message);
-            if (channel != null)
-            {
-                await _outreach.UpdateSettingsAsync(batchState.OutreachBatchId, new ServiceContracts.DTOs.OutreachDTOs.BatchSettingsRequest
-                {
-                    Channel = channel.Value,
-                    Intent = batchState.Intent
-                });
-                session.Channel = channel.Value.ToString();
-                response.Text += $"Channel set to {channel.Value} for everyone without an individual override. What should the messages aim for — reconnect, follow up, check in?";
-                return;
-            }
-
-            if (message.Length > 3)
-            {
-                await _outreach.UpdateSettingsAsync(batchState.OutreachBatchId, new ServiceContracts.DTOs.OutreachDTOs.BatchSettingsRequest
-                {
-                    Channel = batchState.Channel,
-                    Intent = batchState.Intent,
-                    GlobalInstruction = message.Trim().Length > 1000 ? message.Trim()[..1000] : message.Trim()
-                });
-                session.GlobalInstruction = message.Trim();
-                response.Text += "Applied that instruction to the whole batch. Say \"prepare\" when ready and I'll draft each message.";
-                return;
-            }
-
-            await HandleConversationalAsync(kernel, session, request, goal, response);
-        }
-
-        private static Entities.OutreachChannel? DetectChannel(string message)
-        {
-            var lower = message.ToLowerInvariant();
-            if (lower.Contains("linkedin")) return Entities.OutreachChannel.LinkedIn;
-            if (lower.Contains("email")) return Entities.OutreachChannel.Email;
-            if (lower.Contains("text")) return Entities.OutreachChannel.Text;
-            if (lower.Contains("call")) return Entities.OutreachChannel.CallPrep;
-            return null;
+            await _conversation.HandleAsync(kernel, session, request, response, cancellationToken);
         }
 
         private async Task<AgentWorkingState> WorkingStateAsync(AgentSession session)

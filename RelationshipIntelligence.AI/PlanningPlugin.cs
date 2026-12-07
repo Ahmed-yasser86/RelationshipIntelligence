@@ -59,7 +59,7 @@ namespace RelationshipIntelligence.AI
             }
         }
 
-        [KernelFunction, Description("Prepare a call brief for one person: who they are, state, topics, commitments, events, questions. Returns a preview, persists nothing.")]
+        [KernelFunction, Description("Prepare a call brief for one person: who they are, state, topics, commitments, events, questions. Use when the user asks for a call brief, call summary, call prep, or how to prepare for a call with someone — no meeting title or date is required. Returns a preview, persists nothing.")]
         public async Task<string> PrepareCallBriefAsync(
             [Description("The person's id (Guid).")] string personId,
             [Description("What the call is about.")] string intent = "Check in")
@@ -68,25 +68,26 @@ namespace RelationshipIntelligence.AI
                 return JsonSerializer.Serialize(new { error = "Invalid person id." }, Json);
             try
             {
-                var batch = await _outreach.BuildFromPersonsAsync(new ServiceContracts.DTOs.OutreachDTOs.BuildBatchFromPersonsRequest
+                var preview = await _outreach.PreviewDraftAsync(
+                    id,
+                    Entities.OutreachChannel.CallPrep,
+                    string.IsNullOrWhiteSpace(intent) ? "Prepare call" : intent.Trim(),
+                    null);
+                return JsonSerializer.Serialize(new
                 {
-                    PersonIds = new System.Collections.Generic.List<Guid> { id },
-                    Intent = string.IsNullOrWhiteSpace(intent) ? "Prepare call" : intent.Trim()
-                });
-                await _outreach.UpdateSettingsAsync(batch.OutreachBatchId, new ServiceContracts.DTOs.OutreachDTOs.BatchSettingsRequest
-                {
-                    Channel = Entities.OutreachChannel.CallPrep,
-                    Intent = string.IsNullOrWhiteSpace(intent) ? "Prepare call" : intent.Trim()
-                });
-                var withDrafts = await _outreach.GenerateDraftsAsync(batch.OutreachBatchId);
-                var draft = withDrafts.Drafts.Find(d => d.PersonId == id);
-                if (draft == null)
-                    return JsonSerializer.Serialize(new { error = "Could not prepare the brief." }, Json);
-                return JsonSerializer.Serialize(new { draft.CommunicationDraftId, draft.Body, batchId = withDrafts.OutreachBatchId }, Json);
+                    preview.Subject,
+                    preview.Body,
+                    contextUsed = preview.ContextUsed,
+                    limitedContext = preview.LimitedContext
+                }, Json);
             }
             catch (KeyNotFoundException)
             {
                 return JsonSerializer.Serialize(new { error = "No such contact." }, Json);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return JsonSerializer.Serialize(new { error = ex.Message }, Json);
             }
         }
 

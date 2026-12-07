@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -179,7 +180,7 @@ function ProviderSettings({ onSaved }: { onSaved: () => void }) {
 }
 
 export function CopilotDrawer() {
-  const { open, closeCopilot, personId, personName } = useCopilot();
+  const { open, openCopilot, closeCopilot, personId, personName } = useCopilot();
   const navigate = useNavigate();
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
@@ -219,8 +220,10 @@ export function CopilotDrawer() {
         if (action.payload) navigate(`/outreach/${action.payload}`);
         break;
       case "log":
+        if (action.payload) navigate(`/people/${action.payload}?log=1`);
+        break;
       case "explain":
-        if (action.payload) navigate(`/people/${action.payload}`);
+        if (action.payload) navigate(`/people/${action.payload}?explain=1`);
         break;
       case "prepare-meeting":
         navigate("/meetings");
@@ -259,6 +262,9 @@ export function CopilotDrawer() {
         History: history,
       });
       setSessionId(answer.sessionId);
+      // A successful turn proves the provider works: drop the setup banner
+      // even if an earlier turn hit the not-configured 409.
+      setNeedsSetup(false);
       if (answer.workingState) setWorkingState(answer.workingState);
       setMessages((m) => [
         ...m,
@@ -292,7 +298,20 @@ export function CopilotDrawer() {
     await sendMessage(input);
   }
 
-  if (!open) return null;
+  if (!open) {
+    return (
+      <button
+        type="button"
+        aria-label="Open co-pilot"
+        title="Ask co-pilot"
+        onClick={() => openCopilot()}
+        className="fixed bottom-6 right-6 z-40 inline-flex items-center gap-2 rounded-full border bg-card px-4 py-3 text-sm font-medium text-foreground shadow-lg transition hover:-translate-y-0.5 hover:shadow-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <Sparkles className="h-4 w-4 text-amber-500" aria-hidden="true" />
+        <span>Ask co-pilot</span>
+      </button>
+    );
+  }
 
   return (
     <div className="fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col border-l bg-background shadow-xl" role="dialog" aria-label="Relationship co-pilot">

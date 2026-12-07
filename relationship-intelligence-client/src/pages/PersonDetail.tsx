@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -129,11 +129,14 @@ function usePerson(id: string | undefined) {
 function LogInteractionDialog({
   personId,
   onDone,
+  open,
+  onOpenChange,
 }: {
   personId: string;
   onDone: () => void;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 }) {
-  const [open, setOpen] = useState(false);
   const [type, setType] = useState("1");
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [title, setTitle] = useState("");
@@ -156,7 +159,7 @@ function LogInteractionDialog({
         InteractionTitle: title,
         InteractionDescription: description === "" ? null : description,
       });
-      setOpen(false);
+      onOpenChange(false);
       setTitle("");
       setDescription("");
       onDone();
@@ -168,7 +171,7 @@ function LogInteractionDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogTrigger render={<Button size="sm">Log interaction</Button>} />
       <DialogContent>
         <DialogHeader>
@@ -347,7 +350,24 @@ export function PersonDetail() {
   const [network, setNetwork] = useState<NetworkGraph | null>(null);
   const [history, setHistory] = useState<HistoryPoint[]>([]);
   const [explaining, setExplaining] = useState(false);
+  const [logging, setLogging] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  // The co-pilot's "Explain score" / "Log interaction" actions land here
+  // with ?explain=1 / ?log=1: open the matching dialog, then drop the
+  // parameter so closing it does not re-open on refresh.
+  useEffect(() => {
+    const wanted = searchParams.get("explain") === "1" || searchParams.get("log") === "1";
+    if (!wanted) return;
+    if (searchParams.get("log") === "1") setLogging(true);
+    if (state && searchParams.get("explain") === "1") setExplaining(true);
+    if (searchParams.get("explain") === "1" && !state) return;
+    const next = new URLSearchParams(searchParams);
+    next.delete("log");
+    next.delete("explain");
+    setSearchParams(next, { replace: true });
+  }, [searchParams, state, setSearchParams]);
 
   useEffect(() => {
     api
@@ -400,8 +420,7 @@ export function PersonDetail() {
   const silent = daysSince(
     [...(person.interactions ?? [])]
       .map((i) => i.timeOfInteraction)
-      .sort()
-      .reverse()[0],
+      .sort((a, b) => b.localeCompare(a))[0],
   );
 
   return (
@@ -509,7 +528,14 @@ export function PersonDetail() {
           personId={person.personId}
           personName={person.name}
           state={state}
-          logAction={<LogInteractionDialog personId={person.personId} onDone={() => void reload()} />}
+          logAction={
+            <LogInteractionDialog
+              personId={person.personId}
+              onDone={() => void reload()}
+              open={logging}
+              onOpenChange={setLogging}
+            />
+          }
           planAction={<PlanDialog personId={person.personId} personName={person.name} />}
         />
       </div>

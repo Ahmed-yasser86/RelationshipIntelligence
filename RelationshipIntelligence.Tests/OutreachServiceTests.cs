@@ -322,9 +322,11 @@ namespace CRUDTests
                     It.IsAny<string>(), It.IsAny<string>()))
                 .ReturnsAsync(new ServiceContracts.DTOs.MemoryDTOs.MemoryEntryResponse
                 {
-                    MemoryEntryId = Guid.NewGuid(), Kind = RelationshipMemoryKind.Preference,
+                    MemoryEntryId = Guid.NewGuid(),
+                    Kind = RelationshipMemoryKind.Preference,
                     Title = "Style: prefers shorter messages than drafted",
-                    Status = MemoryEntryStatus.Active, Provenance = MemoryProvenance.AiSuggested
+                    Status = MemoryEntryStatus.Active,
+                    Provenance = MemoryProvenance.AiSuggested
                 });
             var batch = await Service().BuildFromSignalsAsync(new BuildBatchFromSignalsRequest
             {
@@ -359,9 +361,11 @@ namespace CRUDTests
                     It.IsAny<string>(), It.IsAny<string>()))
                 .ReturnsAsync(new ServiceContracts.DTOs.MemoryDTOs.MemoryEntryResponse
                 {
-                    MemoryEntryId = Guid.NewGuid(), Kind = RelationshipMemoryKind.Preference,
+                    MemoryEntryId = Guid.NewGuid(),
+                    Kind = RelationshipMemoryKind.Preference,
                     Title = "Style: prefers shorter messages than drafted",
-                    Status = MemoryEntryStatus.Active, Provenance = MemoryProvenance.AiSuggested
+                    Status = MemoryEntryStatus.Active,
+                    Provenance = MemoryProvenance.AiSuggested
                 });
             var batch = await Service().BuildFromSignalsAsync(new BuildBatchFromSignalsRequest
             {
@@ -374,11 +378,13 @@ namespace CRUDTests
 
             await Service().ReviewDraftAsync(salma.CommunicationDraftId, new DraftReviewRequest
             {
-                Status = DraftStatus.Edited, Body = "Sending the crit notes now."
+                Status = DraftStatus.Edited,
+                Body = "Sending the crit notes now."
             });
             var twice = await Service().ReviewDraftAsync(salma.CommunicationDraftId, new DraftReviewRequest
             {
-                Status = DraftStatus.Edited, Body = "Crit notes sent, let me know."
+                Status = DraftStatus.Edited,
+                Body = "Crit notes sent, let me know."
             });
 
             twice.OriginalBody.Should().Be(aiBody);
